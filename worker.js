@@ -80,8 +80,9 @@ export default {
       });
       const len = Number(upstream.headers.get("content-length") || 0);
       if (len > MAX_BYTES) return text("Feed too large", 413, origin);
-      const body = await upstream.text();
-      if (body.length > MAX_BYTES) return text("Feed too large", 413, origin);
+      const buf = await upstream.arrayBuffer();
+      if (buf.byteLength > MAX_BYTES) return text("Feed too large", 413, origin);
+      const body = decodeFeed(buf, upstream.headers.get("content-type"));
 
       return new Response(body, {
         status: upstream.status,
@@ -113,4 +114,24 @@ function text(msg, status, origin) {
     status,
     headers: { ...(origin ? cors(origin) : {}), "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" },
   });
+}
+
+// Feed'in bildirdiği karakter kodlamasıyla çözer. Bazı Türk siteleri (ör. Sporx)
+// hâlâ ISO-8859-9 / Windows-1254 kullanıyor; UTF-8 sanılırsa "ş, ğ, ı" bozuk çıkar.
+const TR_BYTES = { 0xD0: "Ğ", 0xDD: "İ", 0xDE: "Ş", 0xF0: "ğ", 0xFD: "ı", 0xFE: "ş" };
+function decodeFeed(buf, contentType) {
+  const bytes = new Uint8Array(buf);
+  let charset = (/charset=["']?([\w-]+)/i.exec(contentType || "") || [])[1];
+  if (!charset) {
+    let head = "";
+    for (let i = 0; i < Math.min(200, bytes.length); i++) head += String.fromCharCode(bytes[i]);
+    charset = (/encoding=["']([\w-]+)["']/i.exec(head) || [])[1];
+  }
+  charset = (charset || "utf-8").toLowerCase();
+  if (["iso-8859-9", "windows-1254", "latin5", "cp1254"].includes(charset)) {
+    let out = "";
+    for (const b of bytes) out += b < 0x80 ? String.fromCharCode(b) : (TR_BYTES[b] || String.fromCharCode(b));
+    return out;
+  }
+  return new TextDecoder("utf-8").decode(bytes);
 }
