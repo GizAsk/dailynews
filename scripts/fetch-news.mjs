@@ -15,8 +15,8 @@ const FEEDS = {
   oksijen_siyaset: q("site:gazeteoksijen.com türkiye siyaset"),
   oksijen_dunya:   q("site:gazeteoksijen.com dünya"),
   oksijen_saglik:  q("site:gazeteoksijen.com/saglik"),
-  // Dünya çapında önemli sağlık gelişmeleri (DSÖ, salgınlar), Türkçe kaynaklardan
-  saglik_dunya:    q('intitle:DSÖ OR intitle:"Dünya Sağlık Örgütü" OR intitle:salgın OR intitle:pandemi OR intitle:Ebola OR intitle:varyant OR intitle:kolera OR intitle:"kuş gribi" when:7d'),
+  // Dünya çapında önemli sağlık gelişmeleri (DSÖ, salgınlar), yalnızca güvenilir Türkçe kaynaklardan
+  saglik_dunya:    q('(intitle:DSÖ OR intitle:"Dünya Sağlık Örgütü" OR intitle:salgın OR intitle:pandemi OR intitle:Ebola OR intitle:varyant OR intitle:kolera OR intitle:"kuş gribi") (site:aa.com.tr OR site:trthaber.com OR site:bbc.com OR site:ntv.com.tr OR site:gazeteoksijen.com OR site:euronews.com OR site:dw.com OR site:indyturk.com OR site:medyascope.tv OR site:t24.com.tr OR site:cumhuriyet.com.tr OR site:diken.com.tr OR site:haberturk.com) when:7d'),
   oksijen_yazarlar: q("site:gazeteoksijen.com yazarlar OR yorum OR analiz"),
   t24_siyaset:     q("site:t24.com.tr siyaset OR meclis OR hükümet OR muhalefet"),
   t24_yazarlar:    q("site:t24.com.tr/yazarlar"),
