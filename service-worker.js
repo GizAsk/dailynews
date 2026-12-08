@@ -1,4 +1,4 @@
-const CACHE = "bulten-shell-v2";
+const CACHE = "bulten-shell-v3";
 const SHELL = ["./manifest.json", "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png"];
 
 self.addEventListener("install", (e) => {
@@ -19,7 +19,9 @@ self.addEventListener("fetch", (e) => {
 
   if (e.request.mode === "navigate" || url.pathname.endsWith("index.html") || url.pathname.endsWith("/")) {
     e.respondWith(
-      fetch(e.request).catch(() => caches.match(e.request))
+      // GitHub Pages sayfayı 10 dk önbellekte tutturuyor; her açılışta sunucuya sor ki
+      // yayınlanan değişiklik hemen görünsün (çevrimdışıysa önbellekten aç).
+      fetch(e.request.url, { cache: "no-cache", credentials: "same-origin" }).catch(() => caches.match(e.request))
     );
     return;
   }
