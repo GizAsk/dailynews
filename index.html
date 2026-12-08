@@ -779,13 +779,16 @@ const FEEDS = {
     { name: "Foreign Affairs", url: GNEWS + encodeURIComponent("site:foreignaffairs.com") + GNEWS_EN },
   ],
   ai: [
-    { name: "AI (Google TR)",  url: GNEWS + encodeURIComponent("yapay zeka AI ChatGPT") + GNEWS_TR },
-    { name: "AI (Google EN)",  url: GNEWS + encodeURIComponent("artificial intelligence AI LLM GPT Claude") + GNEWS_EN , lang: "en" },
-    { name: "OpenAI Blog",     url: GNEWS + encodeURIComponent("site:openai.com") + GNEWS_EN , lang: "en" },
-    { name: "DeepMind",        url: GNEWS + encodeURIComponent("site:deepmind.google") + GNEWS_EN , lang: "en" },
-    { name: "MIT AI",          url: GNEWS + encodeURIComponent("site:technologyreview.com artificial intelligence") + GNEWS_EN , lang: "en" },
-    { name: "Ars AI",          url: GNEWS + encodeURIComponent("site:arstechnica.com AI artificial intelligence") + GNEWS_EN , lang: "en" },
-    { name: "VentureBeat AI",  url: GNEWS + encodeURIComponent("site:venturebeat.com AI") + GNEWS_EN , lang: "en" },
+    // Google News aramaları yerine doğrudan RSS: Google, proxy'leri engellediği için onlar yüklenmiyordu
+    { name: "Webrazzi Yapay Zeka", url: "https://webrazzi.com/kategori/yapay-zeka/feed/" },
+    { name: "ShiftDelete Yapay Zeka", url: "https://shiftdelete.net/rss?kategori=yapay-zeka" },
+    { name: "MIT AI",          url: "https://www.technologyreview.com/topic/artificial-intelligence/feed" , lang: "en" },
+    { name: "TechCrunch AI",   url: "https://techcrunch.com/category/artificial-intelligence/feed/" , lang: "en" },
+    { name: "The Verge AI",    url: "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml" , lang: "en" },
+    { name: "Ars AI",          url: "https://arstechnica.com/ai/feed/" , lang: "en" },
+    { name: "Wired AI",        url: "https://www.wired.com/feed/tag/ai/latest/rss" , lang: "en" },
+    { name: "OpenAI Blog",     url: "https://openai.com/news/rss.xml" , lang: "en" },
+    { name: "Google AI Blog",  url: "https://blog.google/innovation-and-ai/technology/ai/rss/" , lang: "en" },
   ],
   tech: [
     { name: "TechCrunch",     url: "https://techcrunch.com/feed/" , lang: "en" },
