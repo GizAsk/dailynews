@@ -1116,7 +1116,7 @@ function selectGeneralHighlights(items) {
 
 const FETCH_TIMEOUT_MS = 8000;      // takılan bir proxy tüm yüklemeyi bekletmesin
 const FEED_CONCURRENCY = 4;         // aynı anda en fazla 4 feed
-const CACHE_KEY = "bulten_cache_v1";
+const CACHE_KEY = "bulten_cache_v2"; // sıralama veya kaynak mantığı değişince numarayı artır: eski önbellek atılır
 const CACHE_TTL_MS = 15 * 60 * 1000; // 15 dk içinde tekrar çekme
 const MAX_ITEMS_PER_TAB = 300;
 const MAX_PER_SOURCE = 20; // çok yazan kaynaklar diğerlerini (ör. tenis, F1) listeden itmesin
@@ -1285,6 +1285,7 @@ function saveCache() {
 }
 function loadCache() {
   try {
+    localStorage.removeItem("bulten_cache_v1"); // eski sürümün önbelleği
     const data = JSON.parse(localStorage.getItem(CACHE_KEY) || "{}");
     for (const c in data) {
       if (!Array.isArray(data[c]?.items) || !data[c].at) continue;
