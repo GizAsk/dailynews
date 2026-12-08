@@ -991,13 +991,15 @@ document.getElementById("dateline").textContent = new Date().toLocaleDateString(
 function normalize(s) { return (s||"").toLowerCase().replace(/[^a-zçğıöşü0-9]/g,"").slice(0,60); }
 // Girdiyi değiştirmez: her çağrıda kopya üretir. (Eskiden _dupSources aynı nesneye
 // her ara güncellemede tekrar ekleniyor, "7 kaynakta" gibi şişmiş sayılar çıkıyordu.)
+// Aynı yayının farklı feed'leri (ör. "Webrazzi" ve "Webrazzi Yapay Zeka") tek kaynak sayılır
+const outletKey = src => (src || "").toLocaleLowerCase("tr").replace(/^gazete\s+/, "").split(/\s+/)[0];
 function dedup(items) {
   const seen = new Map(), out = [];
   for (const it of items) {
     const k = normalize(it.title);
     if (k.length >= 10 && seen.has(k)) {
       const o = seen.get(k);
-      if (!o._dupSources.includes(it.source)) o._dupSources.push(it.source);
+      if (!o._dupSources.some(s => outletKey(s) === outletKey(it.source))) o._dupSources.push(it.source);
       continue;
     }
     const copy = { ...it, _dupSources: [it.source] };
