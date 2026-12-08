@@ -775,10 +775,10 @@ const FEEDS = {
   politics_world: [
     { name: "Oksijen Dünya",   static: "oksijen_dunya" },
     { name: "Reuters",         static: "reuters_world", lang: "en" },
-    { name: "Al Jazeera",      url: "https://www.aljazeera.com/xml/rss/all.xml" },
-    { name: "Guardian",        url: "https://www.theguardian.com/world/rss" },
-    { name: "BBC World",       url: "https://feeds.bbci.co.uk/news/world/rss.xml" },
-    { name: "Foreign Affairs", url: "https://www.foreignaffairs.com/rss.xml" },
+    { name: "Al Jazeera",      url: "https://www.aljazeera.com/xml/rss/all.xml" , lang: "en" },
+    { name: "Guardian",        url: "https://www.theguardian.com/world/rss" , lang: "en" },
+    { name: "BBC World",       url: "https://feeds.bbci.co.uk/news/world/rss.xml" , lang: "en" },
+    { name: "Foreign Affairs", url: "https://www.foreignaffairs.com/rss.xml" , lang: "en" },
   ],
   ai: [
     // Google News aramaları yerine doğrudan RSS: Google, proxy'leri engellediği için onlar yüklenmiyordu
@@ -799,6 +799,7 @@ const FEEDS = {
     { name: "Wired",           url: "https://www.wired.com/feed/rss" , lang: "en" },
     { name: "Hacker News",     url: "https://hnrss.org/frontpage" , lang: "en" },
     { name: "Webrazzi",        url: "https://webrazzi.com/feed/" },
+    { name: "ShiftDelete",     url: "https://shiftdelete.net/feed" },
     { name: "MIT Tech Review", url: "https://www.technologyreview.com/feed/" , lang: "en" },
   ],
   health: [
@@ -1046,8 +1047,14 @@ function timeAgo(ds) {
 // ══════════════════════════════════════
 
 // ══════════════════════════════════════
-const GENERAL_CATEGORIES = ["politics_tr","ai","tech","health","sports"];
-const GENERAL_FEEDS_PER_CATEGORY = 2;
+// Genel sayfa öncelikleri: siyaset ve teknoloji önde, spor ve sağlık ikinci planda.
+const GENERAL_CATEGORIES = ["politics_tr","politics_world","tech","ai","health","sports"];
+const CATEGORY_PRIORITY = { politics_tr: 5, tech: 4, ai: 4, politics_world: 3, health: 1, sports: 0 }; // skora eklenir
+const CATEGORY_MIN = { politics_tr: 4, tech: 3, ai: 2, politics_world: 2, health: 1, sports: 1 };     // en az bu kadar
+const CATEGORY_MAX = { politics_tr: 7, health: 2, sports: 2 };                                      // en fazla bu kadar
+const FRONT_SLOTS = 7;
+const FRONT_MAX = { politics_tr: 4, sports: 1, health: 1 };
+const GENERAL_FEEDS_PER_CATEGORY = { politics_tr: 4, politics_world: 2, tech: 2, ai: 2, health: 2, sports: 2 };
 const GENERAL_MAX_ITEMS = 18;
 
 const EXCLUDE_KEYWORDS = {
@@ -1078,16 +1085,30 @@ function generalScore(article) {
   // "Önemli" = birden fazla kaynakta çıkmış (coverage) ağırlıklı; tazelik sadece eşitlik bozucu.
   const coverage=article._dupSources ? Math.min(article._dupSources.length-1,5)*4 : 0;
   const preference=Math.max(-2,Math.min(2,scoreArticle(article)));
-  return coverage + freshnessPoints(article.pubDate) + preference;
+  return coverage + freshnessPoints(article.pubDate) + preference + (CATEGORY_PRIORITY[article._category] || 0);
 }
 function selectGeneralHighlights(items) {
-  const ranked=items.filter(withinGeneralWindow).map(a=>({...a,_score:scoreArticle(a),_generalScore:generalScore(a)}));
-  const selected=[], ids=new Set();
-  GENERAL_CATEGORIES.forEach(catId=>{
-    ranked.filter(a=>a._category===catId).sort((a,b)=>(b._generalScore-a._generalScore)||(new Date(b.pubDate||0)-new Date(a.pubDate||0))).slice(0,2).forEach(a=>{if(!ids.has(a.id)){selected.push(a);ids.add(a.id);}});
+  const byScore=(a,b)=>(b._generalScore-a._generalScore)||(new Date(b.pubDate||0)-new Date(a.pubDate||0));
+  const ranked=items.filter(withinGeneralWindow).map(a=>({...a,_score:scoreArticle(a),_generalScore:generalScore(a)})).sort(byScore);
+  const selected=[], ids=new Set(), count={};
+  const take=a=>{ selected.push(a); ids.add(a.id); count[a._category]=(count[a._category]||0)+1; };
+  // 1) Her kategoriden en az CATEGORY_MIN kadar
+  GENERAL_CATEGORIES.forEach(catId=>ranked.filter(a=>a._category===catId).slice(0,CATEGORY_MIN[catId]||0).forEach(a=>{ if(!ids.has(a.id)) take(a); }));
+  // 2) Kalan yerleri skora göre doldur, CATEGORY_MAX'ı aşmadan
+  ranked.forEach(a=>{
+    if(selected.length>=GENERAL_MAX_ITEMS||ids.has(a.id)) return;
+    if((count[a._category]||0)>=(CATEGORY_MAX[a._category]??Infinity)) return;
+    take(a);
   });
-  ranked.sort((a,b)=>(b._generalScore-a._generalScore)||(new Date(b.pubDate||0)-new Date(a.pubDate||0))).forEach(a=>{if(selected.length<GENERAL_MAX_ITEMS&&!ids.has(a.id)){selected.push(a);ids.add(a.id);}});
-  return selected.sort((a,b)=>(b._generalScore-a._generalScore)||(new Date(b.pubDate||0)-new Date(a.pubDate||0))).slice(0,GENERAL_MAX_ITEMS);
+  // 3) Sayfanın üstü (manşet + yan + ızgara = ilk 7) tek kategoriyle dolmasın
+  const sorted=selected.sort(byScore).slice(0,GENERAL_MAX_ITEMS), front=[], rest=[], frontCount={};
+  sorted.forEach(a=>{
+    const c=a._category;
+    if(front.length<FRONT_SLOTS && (frontCount[c]||0)<(FRONT_MAX[c]??FRONT_SLOTS)){ front.push(a); frontCount[c]=(frontCount[c]||0)+1; }
+    else rest.push(a);
+  });
+  while(front.length<FRONT_SLOTS && rest.length) front.push(rest.shift());
+  return front.concat(rest);
 }
 
 // FETCH — paralel, zaman aşımlı, çok proxy'li
@@ -1287,7 +1308,7 @@ async function fetchGeneral() {
   renderContent();
   const jobs = [];
   for (const cat of GENERAL_CATEGORIES)
-    (FEEDS[cat] || []).filter(f => f.lang !== "en").slice(0, GENERAL_FEEDS_PER_CATEGORY).forEach(f => jobs.push({ feed: f, cat }));
+    (FEEDS[cat] || []).filter(f => f.lang !== "en").slice(0, GENERAL_FEEDS_PER_CATEGORY[cat] || 2).forEach(f => jobs.push({ feed: f, cat }));
   const pool = [];
   const build = () => selectGeneralHighlights(dedup([...pool].sort(byDateDesc)));
   await mapLimit(jobs, FEED_CONCURRENCY, async ({ feed, cat }) => {
@@ -1446,7 +1467,7 @@ function renderContent() {
   }
 
   if (activeTab === "general") {
-    h += `<div class="sources-line">TR Siyaset · Yapay Zeka · Teknoloji · Sağlık · Spor</div>
+    h += `<div class="sources-line">TR Siyaset · Dünya · Teknoloji · Yapay Zeka · Sağlık · Spor</div>
         <div class="general-note">Son 72 saatin en önemli haberleri — birden çok kaynakta çıkanlar öne alınır.</div>`;
   } else {
     h += `<div class="sources-line">${esc((FEEDS[activeTab] || []).map(f => f.name).join(" · "))}</div>`;
