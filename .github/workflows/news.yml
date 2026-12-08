@@ -1,0 +1,49 @@
+# Her 30 dakikada bir: Google News kaynaklarını (Oksijen, T24, Reuters) çeker,
+# news.json'ı oluşturur ve siteyi GitHub Pages'e yayınlar.
+# news.json depoya commit'lenmez, sadece yayına eklenir: depo büyümez.
+name: Haberleri güncelle ve yayınla
+
+on:
+  schedule:
+    - cron: "7,37 * * * *"   # saat başı 7 ve 37 geçe (tam :00 GitHub'da yoğun olur)
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Google News kaynaklarını çek
+        run: node scripts/fetch-news.mjs
+
+      - name: Yayınlanacak dosyaları hazırla
+        run: |
+          mkdir _site
+          cp index.html manifest.json service-worker.js news.json *.png _site/
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+      - id: deployment
+        uses: actions/deploy-pages@v5

@@ -762,6 +762,9 @@ const GNEWS_EN = "&hl=en&gl=US&ceid=US:en";
 
 const FEEDS = {
   politics_tr: [
+    // static: GitHub Actions'ın her 30 dk'da Google News'ten çekip news.json'a yazdığı kaynaklar
+    { name: "Oksijen",        static: "oksijen_siyaset" },
+    { name: "T24 Siyaset",    static: "t24_siyaset" },
     { name: "BBC Türkçe",     url: "https://feeds.bbci.co.uk/turkce/rss.xml" },
     { name: "NTV Türkiye",    url: "https://www.ntv.com.tr/turkiye.rss" },
     { name: "Medyascope",     url: "https://medyascope.tv/feed/" },
@@ -770,6 +773,8 @@ const FEEDS = {
     { name: "Cumhuriyet",     url: "https://www.cumhuriyet.com.tr/rss" },
   ],
   politics_world: [
+    { name: "Oksijen Dünya",   static: "oksijen_dunya" },
+    { name: "Reuters",         static: "reuters_world", lang: "en" },
     { name: "Al Jazeera",      url: "https://www.aljazeera.com/xml/rss/all.xml" },
     { name: "Guardian",        url: "https://www.theguardian.com/world/rss" },
     { name: "BBC World",       url: "https://feeds.bbci.co.uk/news/world/rss.xml" },
@@ -797,6 +802,7 @@ const FEEDS = {
     { name: "MIT Tech Review", url: "https://www.technologyreview.com/feed/" , lang: "en" },
   ],
   health: [
+    { name: "Oksijen Sağlık",  static: "oksijen_saglik" },
     { name: "NTV Sağlık",      url: "https://www.ntv.com.tr/saglik.rss" },
     { name: "CNN Türk Sağlık", url: "https://www.cnnturk.com/feed/rss/saglik/news" },
     { name: "TRT Haber Sağlık", url: "https://www.trthaber.com/saglik_articles.rss" },
@@ -829,6 +835,8 @@ const FEEDS = {
     { name: "BBC Olympics",    url: "https://feeds.bbci.co.uk/sport/olympics/rss.xml" , lang: "en" },
   ],
   columns: [
+    { name: "Oksijen Yazarlar", static: "oksijen_yazarlar" },
+    { name: "T24 Yazarlar",    static: "t24_yazarlar" },
     { name: "Diken",            url: "https://www.diken.com.tr/feed/" },
     { name: "Stratechery",      url: "https://stratechery.com/feed/" },
     { name: "Kottke",           url: "https://feeds.kottke.org/main" },
@@ -839,7 +847,7 @@ const FEEDS = {
   ],
 };
 
-// Oksijen ve T24'ün çalışan RSS adresi yok; Google News üzerinden de şu an çekilemiyor.
+// Oksijen ve T24'ün çalışan RSS adresi yok: Google News'ten GitHub Actions ile çekiliyor (scripts/fetch-news.mjs).
 
 const SUGGESTED_AUTHORS = [
   // ── Türk yazarlar & düşünürler ──
@@ -1161,10 +1169,26 @@ async function fetchFeedRaw(url) {
   return null;
 }
 
+// news.json: GitHub Actions'ın ürettiği dosya. Bir yenileme turunda tek sefer indirilir.
+let staticNewsPromise = null, staticNewsAt = 0;
+function loadStaticNews() {
+  if (!staticNewsPromise || Date.now() - staticNewsAt > 60 * 1000) {
+    staticNewsAt = Date.now();
+    // 5 dakikalık dilimle önbellek kırma: GitHub Pages dosyayı 10 dk önbellekte tutabiliyor
+    staticNewsPromise = fetchBody("news.json?t=" + Math.floor(Date.now() / 300000), true)
+      .catch(e => { staticNewsPromise = null; throw e; });
+  }
+  return staticNewsPromise;
+}
+async function fetchStatic(key) {
+  const data = await loadStaticNews();
+  return data?.feeds?.[key]?.items || null;
+}
+
 async function fetchFeed(feed, errs) {
   try {
-    const isGNews = feed.url.includes("news.google.com");
-    const rawItems = await fetchFeedRaw(feed.url);
+    const isGNews = !!feed.static || feed.url.includes("news.google.com");
+    const rawItems = feed.static ? await fetchStatic(feed.static) : await fetchFeedRaw(feed.url);
     if (!rawItems || rawItems.length === 0) { errs.push(feed.name); return []; }
     return rawItems.map(it => {
       let title = strip(it.title);
