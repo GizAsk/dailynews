@@ -764,14 +764,14 @@ const GNEWS_EN = "&hl=en&gl=US&ceid=US:en";
 const FEEDS = {
   politics_tr: [
     // static: GitHub Actions'ın her 30 dk'da Google News'ten çekip news.json'a yazdığı kaynaklar
-    { name: "Oksijen",        static: "oksijen_siyaset" },
-    { name: "T24 Siyaset",    static: "t24_siyaset" },
-    { name: "BBC Türkçe",     url: "https://feeds.bbci.co.uk/turkce/rss.xml" },
-    { name: "NTV Türkiye",    url: "https://www.ntv.com.tr/turkiye.rss" },
-    { name: "Medyascope",     url: "https://medyascope.tv/feed/" },
-    { name: "Diken",          url: "https://www.diken.com.tr/feed/" },
-    { name: "BirGün",         url: "https://www.birgun.net/rss/home" },
-    { name: "Cumhuriyet",     url: "https://www.cumhuriyet.com.tr/rss" },
+    { name: "Oksijen",        static: "oksijen_siyaset", politicsOnly: true },
+    { name: "T24 Siyaset",    static: "t24_siyaset", politicsOnly: true },
+    { name: "BBC Türkçe",     url: "https://feeds.bbci.co.uk/turkce/rss.xml", politicsOnly: true },
+    { name: "NTV Türkiye",    url: "https://www.ntv.com.tr/turkiye.rss", politicsOnly: true },
+    { name: "Medyascope",     url: "https://medyascope.tv/feed/", politicsOnly: true },
+    { name: "Diken",          url: "https://www.diken.com.tr/feed/", politicsOnly: true },
+    { name: "BirGün",         url: "https://www.birgun.net/rss/home", politicsOnly: true },
+    { name: "Cumhuriyet",     url: "https://www.cumhuriyet.com.tr/rss/siyaset", politicsOnly: true },
   ],
   politics_world: [
     { name: "Oksijen Dünya",   static: "oksijen_dunya" },
@@ -1164,22 +1164,43 @@ function sportScore(a) {
   return cover + (a._tr ? 5 : 0) + (SPORT_INTL.test(all) ? 3 : 0) + (SPORT_EVENT.test(t) ? 3 : 0)
     - (SPORT_FLUFF.test(t) ? 4 : 0) + fresh + ((a.summary || "").length > 80 ? 1 : 0);
 }
-// Branşları karıştırarak sırala: her seçilen haber aynı branştaki sonrakilerin puanını düşürür
-// (futbol tek başına ilk sıraları doldurmasın).
-function rankSports(items) {
-  // Aynı olayı farklı kelimelerle anlatan haber (kümelemeye takılmayan) zaten seçilmişse geriye düşer.
-  // Yalnızca nadir kelimeler sayılır (galibiyet, şampiyon gibi her haberde geçenler değil).
+// Siyaset sekmeleri: son 24 saatin önemli haberleri. Birden çok kaynakta çıkan + ağır siyasi gelişme öne,
+// "kimdir/nedir/nasıl" açıklayıcıları ve soru başlıkları geriye.
+const IMPORTANCE_TABS = ["politics_tr", "politics_world"];
+const MAJOR_POLITICS = {
+  politics_tr: /cumhurbaşkan|erdoğan|tbmm|meclis|anayasa|seçim|\bchp\b|\bakp\b|ak parti|\bmhp\b|dem parti|yeni parti|özgür özel|imamoğlu|bahçeli|kayyum|gözaltı|tutukla|iddianame|operasyon|dokunulmazlık|fezleke|bütçe|bakan|dışişleri|fidan|imralı|süreç|asgari ücret|merkez bankası|faiz|enflasyon|yargıtay|anayasa mahkemesi|aym|kurultay|istifa/g,
+  politics_world: /\bwar\b|savaş|ceasefire|ateşkes|election|seçim|president|cumhurbaşkan|prime minister|başbakan|sanction|yaptırım|\bnato\b|summit|zirve|trump|putin|zelensky|netanyahu|xi jinping|\bgaza\b|gazze|ukraine|ukrayna|\biran\b|israel|israil|european union|avrupa birliği|security council|güvenlik konseyi|coup|darbe|nuclear|nükleer|tariff|gümrük|invasion|missile|füze|hostage|rehine|parliament|parlamento/g,
+};
+const POLITICS_FLUFF = /kimdir|nedir|nasıl|neden|\bwho is\b|\bwhat is\b|\bhow\b|\bwhy\b|podcast|newsletter|quiz|\?\s*$/;
+function politicsScore(a, catId) {
+  const t = `${a.title}`.toLocaleLowerCase("tr") + " " + `${a.title}`.toLowerCase();
+  const cover = a._dupSources ? Math.min(a._dupSources.length - 1, 4) * 4 : 0;
+  const hits = new Set((t.match(MAJOR_POLITICS[catId]) || [])).size;
+  const h = hoursAgo(a.pubDate), fresh = h <= 6 ? 3 : h <= 12 ? 2 : h <= 24 ? 1 : 0;
+  return cover + Math.min(hits, 3) * 2 + fresh - (POLITICS_FLUFF.test(t) ? 3 : 0) + ((a.summary || "").length > 80 ? 1 : 0);
+}
+// Önem sırası + çeşitlilik: aynı gruptan (branş/kaynak) art arda gelen ve aynı olayın kopyası olan haberler geriye düşer.
+function rankByImportance(items, scoreFn, groupFn, groupPenalty) {
   const df = {}; const raw = items.map(a => stems(a.title)); raw.forEach(st => st.forEach(w => df[w] = (df[w] || 0) + 1));
-  const pool = items.map((a, i) => ({ a, s: sportScore(a) + scoreArticle(a), st: new Set([...raw[i]].filter(w => df[w] <= 4)) })), out = [], picked = {}, seen = [];
-  const overlap = (st) => seen.some(o => { let n = 0; st.forEach(w => { if (o.has(w)) n++; }); return n >= 2; });
+  const pool = items.map((a, i) => ({ a, s: scoreFn(a) + scoreArticle(a), st: new Set([...raw[i]].filter(w => df[w] <= 4)) })), out = [], picked = {}, seen = [];
+  const overlap = st => seen.some(o => { let n = 0; st.forEach(w => { if (o.has(w)) n++; }); return n >= 2; });
   while (pool.length) {
     let bi = 0, bv = -Infinity;
-    pool.forEach((x, i) => { const v = x.s - 2.5 * (picked[x.a._branch] || 0) - (overlap(x.st) ? 6 : 0); if (v > bv) { bv = v; bi = i; } });
-    const [x] = pool.splice(bi, 1); out.push(x.a); picked[x.a._branch] = (picked[x.a._branch] || 0) + 1;
+    pool.forEach((x, i) => { const v = x.s - groupPenalty * (picked[groupFn(x.a)] || 0) - (overlap(x.st) ? 6 : 0); if (v > bv) { bv = v; bi = i; } });
+    const [x] = pool.splice(bi, 1); out.push(x.a); picked[groupFn(x.a)] = (picked[groupFn(x.a)] || 0) + 1;
     if (out.length <= 40) seen.push(x.st);
   }
   return out;
 }
+// Son 24 saat (çok az haber varsa 48)
+function recentWindow(list) {
+  const r24 = list.filter(a => hoursAgo(a.pubDate) <= 24);
+  return r24.length >= 12 ? { h: 24, list: r24 } : { h: 48, list: list.filter(a => hoursAgo(a.pubDate) <= 48) };
+}
+
+// Branşları karıştırarak sırala: her seçilen haber aynı branştaki sonrakilerin puanını düşürür
+// (futbol tek başına ilk sıraları doldurmasın).
+function rankSports(items) { return rankByImportance(items, sportScore, a => a._branch, 2.5); }
 const GENERAL_WINDOW_HOURS = 72;
 function hoursAgo(pubDate) {
   if (!pubDate) return Infinity;
@@ -1228,7 +1249,7 @@ function selectGeneralHighlights(items) {
 
 const FETCH_TIMEOUT_MS = 8000;      // takılan bir proxy tüm yüklemeyi bekletmesin
 const FEED_CONCURRENCY = 4;         // aynı anda en fazla 4 feed
-const CACHE_KEY = "bulten_cache_v9"; // sıralama veya kaynak mantığı değişince numarayı artır: eski önbellek atılır
+const CACHE_KEY = "bulten_cache_v11"; // sıralama veya kaynak mantığı değişince numarayı artır: eski önbellek atılır
 const CACHE_TTL_MS = 15 * 60 * 1000; // 15 dk içinde tekrar çekme
 const MAX_ITEMS_PER_TAB = 300;
 const MAX_PER_SOURCE = 20; // çok yazan kaynaklar diğerlerini (ör. tenis, F1) listeden itmesin
@@ -1329,7 +1350,16 @@ async function fetchStatic(key) {
   return data?.feeds?.[key]?.items || null;
 }
 
+// Genel (her konuyu içeren) akışlardan yalnızca siyaset/gündem haberlerini al.
+// Siyaset kategorisi olmayan sitelerde (BirGün, Diken, BBC Türkçe...) teknoloji, yemek tarifi, hava durumu vb. elenir.
+const POLITICS_TERMS = /\b(akp|ak parti|chp|mhp|dem parti|iyi parti|yeni parti|zafer partisi|deva|gelecek partisi|tip|emep|hdp)\b|meclis|tbmm|bakan|cumhurbaşkan|erdoğan|özgür özel|imamoğlu|bahçeli|seçim|milletvekil|kanun|yasa |yasası|anayasa|mahkeme|yargı|savcı|hakim|gözaltı|tutuk|iddianame|dava|belediye|kayyum|hükümet|muhalefet|parti|kurultay|siyas|politik|dışişleri|diplomasi|büyükelçi|imralı|öcalan|süreç|pkk|terör|protesto|eylem|grev|sendika|operasyon|soruşturma|ihraç|kararname|asgari ücret|emekli|vergi|enflasyon|merkez bankası|bütçe|darbe|ordu|tsk|nato|avrupa birliği|suriye|irak|israil|gazze|iran|abd|rusya|ukrayna|sansür|basın özgürlüğü|gazeteci/;
+const NOT_POLITICS = /maçı|maç sonu|11'leri|kadrosu belli|şampiyonlar ligi|süper lig|transfer|tarif|lezzet|saat ka[çc]ta|hangi kanal|burç|hava durumu|kar tatili|okullar tatil|konser|dizi|film|altın küre|oscar|güncelleme desteği|telefon model/;
 async function fetchFeed(feed, errs) {
+  const items = await fetchFeedItems(feed, errs);
+  if (!feed.politicsOnly) return items;
+  return items.filter(a => { const t = `${a.title} ${a.summary}`.toLocaleLowerCase("tr"); return POLITICS_TERMS.test(t) && !NOT_POLITICS.test(a.title.toLocaleLowerCase("tr")); });
+}
+async function fetchFeedItems(feed, errs) {
   try {
     const isGNews = !!feed.static || feed.url.includes("news.google.com");
     const rawItems = feed.static ? await fetchStatic(feed.static) : await fetchFeedRaw(feed.url);
@@ -1379,6 +1409,8 @@ function finalizeCategory(items, catId) {
     .filter(a => (perSource[a.source] = (perSource[a.source] || 0) + 1) <= MAX_PER_SOURCE);
   if (catId === "sports") {
     all = clusterStories(all).map(a => ({ ...a, _branch: sportBranch(a), _tr: isTurkishSport(a) })).sort(byDateDesc);
+  } else if (IMPORTANCE_TABS.includes(catId)) {
+    all = clusterStories(all).sort(byDateDesc); // aynı olayı anlatan haberler tek kartta, "N kaynakta"
   }
   if (getTotalVotes() > 2) {
     all.forEach(a => { a._score = scoreArticle(a); });
@@ -1400,7 +1432,7 @@ function saveCache() {
 }
 function loadCache() {
   try {
-    localStorage.removeItem("bulten_cache_v1"); localStorage.removeItem("bulten_cache_v2"); localStorage.removeItem("bulten_cache_v3"); localStorage.removeItem("bulten_cache_v4"); localStorage.removeItem("bulten_cache_v5"); localStorage.removeItem("bulten_cache_v6"); localStorage.removeItem("bulten_cache_v7"); localStorage.removeItem("bulten_cache_v8"); // eski sürümlerin önbelleği
+    localStorage.removeItem("bulten_cache_v1"); localStorage.removeItem("bulten_cache_v2"); localStorage.removeItem("bulten_cache_v3"); localStorage.removeItem("bulten_cache_v4"); localStorage.removeItem("bulten_cache_v5"); localStorage.removeItem("bulten_cache_v6"); localStorage.removeItem("bulten_cache_v7"); localStorage.removeItem("bulten_cache_v8"); localStorage.removeItem("bulten_cache_v9"); localStorage.removeItem("bulten_cache_v10"); // eski sürümlerin önbelleği
     localStorage.removeItem("bulten_digest");
     const data = JSON.parse(localStorage.getItem(CACHE_KEY) || "{}");
     for (const c in data) {
@@ -1752,9 +1784,16 @@ function renderContent() {
         h += '</div>';
       }
 
-      const fil = sourceFilter === "all" ? cur : cur.filter(a => a.source === sourceFilter);
+      let fil = sourceFilter === "all" ? cur : cur.filter(a => a.source === sourceFilter), titleLabel = cat.label, note = `${fil.length} haber`;
+      if (IMPORTANCE_TABS.includes(activeTab)) {
+        // Siyaset: son 24 saatin önemlileri, önem sırasına göre (aynı kaynak art arda gelmesin)
+        const w = recentWindow(fil);
+        fil = rankByImportance(w.list, a => politicsScore(a, activeTab), a => a.source, 1.5);
+        if (sourceFilter === "all") titleLabel = `${cat.label} · Son ${w.h} Saatin Önemlileri`;
+        note = `${fil.length} haber · önem sırasına göre`;
+      }
       const shown = fil.slice(0, visibleCount[activeTab] || PAGE_SIZE);
-      h += `<div class="section-title"><span>${esc(cat.label + (sourceFilter !== 'all' ? ' · ' + sourceFilter : ''))}</span><span class="unread-count">${fil.length} haber</span></div>`;
+      h += `<div class="section-title"><span>${esc(titleLabel + (sourceFilter !== 'all' ? ' · ' + sourceFilter : ''))}</span><span class="unread-count">${esc(note)}</span></div>`;
 
       shown.forEach((a, i) => {
         const sc = a._score || 0, boosted = sc > 2, demoted = sc < -2;
