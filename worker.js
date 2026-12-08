@@ -118,7 +118,7 @@ function text(msg, status, origin) {
 
 // Feed'in bildirdiği karakter kodlamasıyla çözer. Bazı Türk siteleri (ör. Sporx)
 // hâlâ ISO-8859-9 / Windows-1254 kullanıyor; UTF-8 sanılırsa "ş, ğ, ı" bozuk çıkar.
-const TR_BYTES = { 0xD0: "Ğ", 0xDD: "İ", 0xDE: "Ş", 0xF0: "ğ", 0xFD: "ı", 0xFE: "ş" };
+const TR_BYTES = { 0xD0: "\u011E", 0xDD: "\u0130", 0xDE: "\u015E", 0xF0: "\u011F", 0xFD: "\u0131", 0xFE: "\u015F" }; // Ğ İ Ş ğ ı ş
 function decodeFeed(buf, contentType) {
   const bytes = new Uint8Array(buf);
   let charset = (/charset=["']?([\w-]+)/i.exec(contentType || "") || [])[1];
