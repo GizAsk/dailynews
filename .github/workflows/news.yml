@@ -36,6 +36,17 @@ jobs:
       - name: Google News kaynaklarını çek
         run: node scripts/fetch-news.mjs
 
+      # Günün Spor Özeti (Claude). 6 saatte bir yenilenir; anahtar yoksa ya da
+      # hata olursa atlanır, site yine yayınlanır.
+      - name: Spor özetini hazırla
+        continue-on-error: true
+        timeout-minutes: 4
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          npm install --no-audit --no-fund --silent
+          node scripts/sports-digest.mjs
+
       - name: Yayınlanacak dosyaları hazırla
         run: |
           mkdir _site
