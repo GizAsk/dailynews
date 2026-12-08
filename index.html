@@ -762,21 +762,18 @@ const GNEWS_EN = "&hl=en&gl=US&ceid=US:en";
 
 const FEEDS = {
   politics_tr: [
-    { name: "Oksijen",        url: GNEWS + encodeURIComponent("site:gazeteoksijen.com türkiye siyaset") + GNEWS_TR },
     { name: "BBC Türkçe",     url: "https://feeds.bbci.co.uk/turkce/rss.xml" },
-    { name: "T24 Siyaset",    url: GNEWS + encodeURIComponent("site:t24.com.tr siyaset OR meclis OR hükümet OR muhalefet") + GNEWS_TR },
-    { name: "Diken Siyaset",  url: GNEWS + encodeURIComponent("site:diken.com.tr siyaset OR politika") + GNEWS_TR },
-    { name: "Medyascope",     url: GNEWS + encodeURIComponent("site:medyascope.tv siyaset OR politika OR gündem") + GNEWS_TR },
-    { name: "BirGün",         url: GNEWS + encodeURIComponent("site:birgun.net siyaset OR politika") + GNEWS_TR },
-    { name: "Cumhuriyet",     url: GNEWS + encodeURIComponent("site:cumhuriyet.com.tr siyaset OR politika") + GNEWS_TR },
+    { name: "NTV Türkiye",    url: "https://www.ntv.com.tr/turkiye.rss" },
+    { name: "Medyascope",     url: "https://medyascope.tv/feed/" },
+    { name: "Diken",          url: "https://www.diken.com.tr/feed/" },
+    { name: "BirGün",         url: "https://www.birgun.net/rss/home" },
+    { name: "Cumhuriyet",     url: "https://www.cumhuriyet.com.tr/rss" },
   ],
   politics_world: [
-    { name: "Oksijen Dünya",  url: GNEWS + encodeURIComponent("site:gazeteoksijen.com dünya") + GNEWS_TR },
     { name: "Al Jazeera",      url: "https://www.aljazeera.com/xml/rss/all.xml" },
     { name: "Guardian",        url: "https://www.theguardian.com/world/rss" },
     { name: "BBC World",       url: "https://feeds.bbci.co.uk/news/world/rss.xml" },
-    { name: "Reuters",         url: GNEWS + encodeURIComponent("site:reuters.com world politics diplomacy") + GNEWS_EN },
-    { name: "Foreign Affairs", url: GNEWS + encodeURIComponent("site:foreignaffairs.com") + GNEWS_EN },
+    { name: "Foreign Affairs", url: "https://www.foreignaffairs.com/rss.xml" },
   ],
   ai: [
     // Google News aramaları yerine doğrudan RSS: Google, proxy'leri engellediği için onlar yüklenmiyordu
@@ -800,40 +797,49 @@ const FEEDS = {
     { name: "MIT Tech Review", url: "https://www.technologyreview.com/feed/" , lang: "en" },
   ],
   health: [
-    { name: "Sağlık TR",       url: GNEWS + encodeURIComponent("sağlık tıp hastalık tedavi") + GNEWS_TR },
-    { name: "Oksijen Sağlık",  url: GNEWS + encodeURIComponent("site:gazeteoksijen.com sağlık") + GNEWS_TR },
-    { name: "BBC Sağlık",      url: GNEWS + encodeURIComponent("site:bbc.com/turkce sağlık OR tıp") + GNEWS_TR },
-    { name: "WHO",              url: GNEWS + encodeURIComponent("WHO World Health Organization") + GNEWS_EN , lang: "en" },
-    { name: "STAT News",        url: GNEWS + encodeURIComponent("site:statnews.com") + GNEWS_EN , lang: "en" },
-    { name: "Medical News",     url: GNEWS + encodeURIComponent("site:medicalnewstoday.com") + GNEWS_EN , lang: "en" },
-    { name: "Nature Medicine",  url: GNEWS + encodeURIComponent("site:nature.com medicine health research") + GNEWS_EN , lang: "en" },
+    { name: "NTV Sağlık",      url: "https://www.ntv.com.tr/saglik.rss" },
+    { name: "CNN Türk Sağlık", url: "https://www.cnnturk.com/feed/rss/saglik/news" },
+    { name: "TRT Haber Sağlık", url: "https://www.trthaber.com/saglik_articles.rss" },
+    { name: "Habertürk Sağlık", url: "https://www.haberturk.com/rss/kategori/saglik.xml" },
+    { name: "STAT News",       url: "https://www.statnews.com/feed/" , lang: "en" },
+    { name: "BBC Health",      url: "https://feeds.bbci.co.uk/news/health/rss.xml" , lang: "en" },
+    { name: "ScienceDaily Sağlık", url: "https://www.sciencedaily.com/rss/health_medicine.xml" , lang: "en" },
   ],
   sports: [
-    { name: "Fanatik",         url: "https://www.fanatik.com.tr/rss" },
-    { name: "NBA",             url: GNEWS + encodeURIComponent("NBA basketball scores trades") + GNEWS_EN , lang: "en" },
-    { name: "EuroLeague",      url: GNEWS + encodeURIComponent("EuroLeague Final Four basketball") + GNEWS_EN , lang: "en" },
-    { name: "FIBA",            url: GNEWS + encodeURIComponent("FIBA Basketball World Cup") + GNEWS_EN , lang: "en" },
-    { name: "Olympics",        url: GNEWS + encodeURIComponent("Olympic Games 2026 OR 2028 Paralympics") + GNEWS_EN , lang: "en" },
-    { name: "Futbol TR",       url: GNEWS + encodeURIComponent("Süper Lig Şampiyonlar Ligi futbol") + GNEWS_TR },
-    { name: "UEFA/FIFA",       url: GNEWS + encodeURIComponent("Champions League Europa League FIFA World Cup") + GNEWS_EN , lang: "en" },
-    { name: "BBC Sport",       url: "https://feeds.bbci.co.uk/sport/rss.xml" , lang: "en" },
-    { name: "ESPN",            url: "https://www.espn.com/espn/rss/news" , lang: "en" },
+    // Türkiye: genel spor + voleybol
+    { name: "Sporx",           url: "https://www.sporx.com/_xml/rss.php" },
+    { name: "NTV Spor",        url: "https://www.ntv.com.tr/sporskor.rss" },
+    { name: "A Spor",          url: "https://www.aspor.com.tr/rss/anasayfa.xml" },
+    { name: "CNN Türk Spor",   url: "https://www.cnnturk.com/feed/rss/spor/news" },
+    { name: "TRT Spor",        url: "https://www.trthaber.com/spor_articles.rss" },
+    { name: "Voleybol Plus",   url: "https://www.voleybolplus.com/feed/" },
+    // Dünya: futbol
+    { name: "BBC Football",    url: "https://feeds.bbci.co.uk/sport/football/rss.xml" , lang: "en" },
+    { name: "Sky Football",    url: "https://www.skysports.com/rss/12040" , lang: "en" },
+    // Basketbol (EuroLeague, NBA)
+    { name: "Eurohoops",       url: "https://www.eurohoops.net/en/feed/" , lang: "en" },
+    { name: "CBS NBA",         url: "https://www.cbssports.com/rss/headlines/nba/" , lang: "en" },
+    // Tenis
+    { name: "BBC Tennis",      url: "https://feeds.bbci.co.uk/sport/tennis/rss.xml" , lang: "en" },
+    { name: "Sky Tennis",      url: "https://www.skysports.com/rss/12110" , lang: "en" },
+    // Formula 1
+    { name: "BBC F1",          url: "https://feeds.bbci.co.uk/sport/formula1/rss.xml" , lang: "en" },
+    { name: "Motorsport F1",   url: "https://www.motorsport.com/rss/f1/news/" , lang: "en" },
+    // Olimpiyat ve diğer branşlar
+    { name: "BBC Olympics",    url: "https://feeds.bbci.co.uk/sport/olympics/rss.xml" , lang: "en" },
   ],
   columns: [
-    { name: "Oksijen Yazarlar", url: GNEWS + encodeURIComponent("site:gazeteoksijen.com yazarlar OR yorum OR analiz") + GNEWS_TR },
-    { name: "T24 Yazarlar",    url: "https://t24.com.tr/rss/yazarlar" },
     { name: "Diken",            url: "https://www.diken.com.tr/feed/" },
     { name: "Stratechery",      url: "https://stratechery.com/feed/" },
     { name: "Kottke",           url: "https://feeds.kottke.org/main" },
     { name: "Seth Godin",       url: "https://seths.blog/feed/" },
     { name: "Brain Pickings",   url: "https://feeds.feedburner.com/brainpickings/rss" },
     { name: "Farnam Street",    url: "https://fs.blog/feed/" },
-    { name: "Paul Graham",      url: "https://www.aaronswartz.com/2002/feeds/pgessays.rss" },
     { name: "Tim Ferriss",      url: "https://tim.blog/feed/" },
   ],
 };
 
-// Oksijen haberleri Google News RSS ile çekiliyor, üyelik ile okunur
+// Oksijen ve T24'ün çalışan RSS adresi yok; Google News üzerinden de şu an çekilemiyor.
 
 const SUGGESTED_AUTHORS = [
   // ── Türk yazarlar & düşünürler ──
