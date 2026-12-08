@@ -56,5 +56,10 @@ jobs:
         with:
           path: _site
 
+      # GitHub yüklenen paketi bazen birkaç saniye geç görüyor; hemen yayınlamaya
+      # çalışınca "No artifacts named github-pages" hatası veriyor.
+      - name: Paketin kaydolmasını bekle
+        run: sleep 20
+
       - id: deployment
         uses: actions/deploy-pages@v5
