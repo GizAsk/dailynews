@@ -1081,7 +1081,7 @@ function applyCategoryFilter(items, catId) {
 // ══════════════════════════════════════
 // Yayın saati/kanal, kadro listesi, canlı yayın, galeri gibi "haber olmayan" başlıklar
 // Sağlık: liste/ipucu tarzı tık tuzaklarını ele ("5 belirti", "uzmanlar sıraladı", diyet, cilt...)
-const HEALTH_JUNK = /\d+ (belirti|alışkanlık|besin|yiyecek|öneri|ipucu|hata|yol|madde)|belirtisi|belirtileri|uzmanlar sıraladı|uzmanından|ne söylüyor\?|tarifi|diyet|zayıfla|kilo ver|\bcilt|güzellik|burç|ödem/;
+const HEALTH_JUNK = /\d+ (belirti|alışkanlık|besin|yiyecek|öneri|ipucu|hata|yol|madde|işaret)|maaş|personel arıyor|iş ilanı|belirtisi|belirtileri|uzmanlar sıraladı|uzmanından|ne söylüyor\?|tarifi|diyet|zayıfla|kilo ver|\bcilt|güzellik|burç|ödem/;
 // Spor başlık filtresi: başlık Türkçe küçük harfe çevrilip denenir (İZLE -> izle).
 // Yayın/izleme linkleri, saat-kanal, kadro tahmini, bahis, loto, sıralama/liste içerikleri elenir.
 const SPORTS_JUNK = /\bizle(yin|me)?\b|\blinki?\b|tabii|exxen|şifresiz|canl[ıi] (izle|anlat[ıi]m|yay[ıi]n|skor|maç)|saat ka[çc]ta|hangi kanal|ne zaman,? saat|nereden izlen|maç[ıi]? ne zaman|maçlar[ıi] ne zaman|kimler oldu|günün maçlar[ıi]|bugünkü maçlar|kimin maç[ıi] var|hangi takımlarla|(ilk|muhtemel) ?11\b|\b11'?(ler|leri|i)\b|kamp kadrosu|puan durumu|fikstür|iddaa|\bloto\b|süper loto|şans topu|sayısal loto|on numara|milli piyango|foto ?galeri|\bgaleri\b|\bvideo\b|how to watch|live stream|\blive\b|^watch:|highlights|best goals|kick-?off time|predicted line-?ups?|line-?ups?\b|team news|\bodds\b|betting|bookmaker|quiz|promo code|bonus code|bonus bets|parlay|\bpicks\b|best bets|prediction|tahmin(ler)?i?\b|power rankings?|\branking\b|winners and losers|\bgrades\b|hater report|landing spots|mock draft|\bnfl\b|college football/i;
