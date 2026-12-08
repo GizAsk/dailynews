@@ -23,6 +23,31 @@ const FEEDS = {
   reuters_world:   q("site:reuters.com world politics diplomacy", EN),
 };
 
+// Yazarlarım sekmesi: her yazarın yazdığı yer. Google News'te yazar sayfası yolu
+// (site:gazeteoksijen.com/yazarlar/...) en isabetli sonucu veriyor; blogu olanlar doğrudan RSS.
+const g = (query, lang = TR, extra = {}) => ({ url: q(query, lang), google: true, ...extra });
+const AUTHORS = {
+  "Ece Temelkuran":   [g("site:gazeteoksijen.com/yazarlar/ece-temelkuran")],
+  "Gündüz Vasaf":     [g('"Gündüz Vassaf"')],
+  "Ezgi Başaran":     [g("site:10haber.net/yazarlar/ezgi-basaran")],
+  "Elif Şafak":       [g('site:theguardian.com "| Elif Shafak"', EN, { must: /\| Elif Shafak/i })],
+  "Zeynep Tufekci":   [g('site:nytimes.com intitle:Opinion "Zeynep Tufekci"', EN)],
+  "Can Dündar":       [g('site:wdr.de "Can Dündar"')],
+  "Daron Acemoğlu":   [g('site:project-syndicate.org intitle:"Daron Acemoglu"', EN)],
+  "Zülfü Livaneli":   [g("site:gazeteoksijen.com/yazarlar/zulfu-livaneli")],
+  "Cem Say":          [g("site:gazeteoksijen.com/yazarlar/cem-say")],
+  "Selçuk Şirin":     [g("site:gazeteoksijen.com/yazarlar/selcuk-sirin")],
+  "Hasan Cemal":      [g("site:t24.com.tr/yazarlar/hasan-cemal")],
+  "Nuray Mert":       [g('site:medyascope.tv intitle:"Nuray Mert yazdı"')],
+  "Paul Krugman":     [{ url: "https://paulkrugman.substack.com/feed", outlet: "Substack" }],
+  "Thomas Friedman":  [g('site:nytimes.com intitle:Opinion "Thomas L. Friedman"', EN)],
+  "Fareed Zakaria":   [g('site:washingtonpost.com intitle:Opinion "Fareed Zakaria"', EN)],
+  "Nassim Nicholas Taleb": [{ url: "https://medium.com/feed/@nntaleb", outlet: "Medium" }],
+  "Adam Grant":       [{ url: "https://adamgrant.substack.com/feed", outlet: "Granted (Substack)" }],
+  "Brené Brown":      [{ url: "https://brenebrown.com/feed/", outlet: "brenebrown.com" }],
+};
+const AUTHOR_ITEMS = 15;
+
 const LIVE_JSON = "https://gizask.github.io/dailynews/news.json";
 const MAX_ITEMS = 40;
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0 Safari/537.36";
@@ -35,6 +60,20 @@ const decode = s => s
   .trim();
 
 const tag = (xml, name) => { const m = xml.match(new RegExp(`<${name}[^>]*>([\\s\\S]*?)</${name}>`)); return m ? decode(m[1]) : ""; };
+
+// Yazar başlıklarındaki tekrarları temizle: "Hasan Cemal | ...", "Nuray Mert yazdı: ...", "Opinion | ...", "... by Daron Acemoglu"
+function cleanAuthorTitle(t, name) {
+  const first = name.split(" ")[0];
+  return t
+    .replace(/^»\s*/, "")
+    .replace(/^\(Yayın Tarihi:[^)]*\)\s*\|?\s*/, "")
+    .replace(/^Opinion \|\s*/i, "")
+    .replace(new RegExp("^" + first + "[^|:]*?(\\||:| yazdı:)\\s*"), "")
+    .replace(/\s*\|\s*[^|]+$/, m => (m.includes(first) || /shafak/i.test(m) ? "" : m))
+    .replace(/\s+by [A-Z][^]*$/, "")
+    .replace(/\s*\(Published \d{4}\)/, "")
+    .trim();
+}
 
 function parse(xml) {
   // Google sonuçları alaka sırasıyla gelir: tarihe göre sıralayıp en yenileri al.
@@ -79,6 +118,35 @@ for (const [key, url] of Object.entries(FEEDS)) {
     console.log(`✗ ${key}: ${e.message}${previous[key] ? " (eski veri korundu)" : ""}`);
   }
   await new Promise(r => setTimeout(r, 500)); // Google'a nazik ol
+}
+
+// Yazarlar: her yazarın son yazıları (tarihe göre). Hata olursa eski veri korunur.
+let previousAuthors = {};
+try {
+  const r = await fetch(LIVE_JSON + "?t=" + Date.now());
+  if (r.ok) previousAuthors = (await r.json()).authors || {};
+} catch (e) { /* yok */ }
+out.authors = {};
+for (const [name, sources] of Object.entries(AUTHORS)) {
+  const items = [];
+  for (const src of sources) {
+    try {
+      for (const it of await fetchFeed(src.url)) {
+        if (src.must && !src.must.test(it.title)) continue;
+        let title = it.title, outlet = src.outlet || "";
+        if (src.google) { const m = title.match(/^(.*) - ([^-]+)$/); if (m) { title = m[1]; outlet = m[2].trim(); } }
+        title = cleanAuthorTitle(title, name);
+        if (title.length > 3) items.push({ title, link: it.link, pubDate: it.pubDate, outlet });
+      }
+    } catch (e) { console.log(`✗ yazar ${name}: ${e.message}`); }
+    await new Promise(r => setTimeout(r, 400));
+  }
+  const seen = new Set();
+  const norm = t => t.toLocaleLowerCase("tr").replace(/[^a-zçğıöşü0-9]/g, "").slice(0, 40);
+  const list = items.filter(i => !seen.has(norm(i.title)) && seen.add(norm(i.title)))
+    .sort((a, b) => new Date(b.pubDate) - new Date(a.pubDate)).slice(0, AUTHOR_ITEMS);
+  out.authors[name] = list.length ? { updatedAt: out.generatedAt, items: list } : (previousAuthors[name] || { items: [] });
+  console.log(`${list.length ? "✓" : "✗"} yazar ${name}: ${list.length}`);
 }
 
 await writeFile("news.json", JSON.stringify(out));

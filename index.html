@@ -753,6 +753,7 @@ const CATEGORIES = [
   { id: "health",   label: "Sağlık", icon: "＋", color: "#5A788A" },
   { id: "sports",   label: "Spor", icon: "●", color: "#D45E55" },
   { id: "columns",  label: "Köşe Yazıları", icon: "✎", color: "#15364A" },
+  { id: "authors",  label: "Yazarlarım", icon: "✍", color: "#D45E55" },
   { id: "saved",    label: "Okuma Listem", icon: "⌑", color: "#D45E55", isSpecial: true },
 ];
 
@@ -897,6 +898,7 @@ const CODETABS = "https://api.codetabs.com/v1/proxy?quest=";
 let activeTab = "general";
 let articles = {};
 let loading = {};
+let authorFilter = "all";
 let followedAuthors = new Set(["Ece Temelkuran", "Gündüz Vasaf"]);
 let fetchedTabs = new Set();
 let sourceFilter = "all";
@@ -1065,6 +1067,8 @@ const EXCLUDE_KEYWORDS = {
 function applyCategoryFilter(items, catId) {
   const excludeList = EXCLUDE_KEYWORDS[catId] || [];
   let out = items;
+  // Her sekmede: loto/piyango sonuçları ve galeri sayfaları haber değil
+  out = out.filter(a => !GLOBAL_JUNK.test((a.title || "").toLocaleLowerCase("tr") + " " + (a.link || "")));
   if (catId === "health") out = out.filter(a => !HEALTH_JUNK.test((a.title || "").toLocaleLowerCase("tr")));
   if (catId === "sports") out = out.filter(a => {
     // İki türlü küçült: Türkçe (İZLE -> izle) ve İngilizce (LIVE -> live; Türkçede "lıve" olur)
@@ -1080,6 +1084,7 @@ function applyCategoryFilter(items, catId) {
 // SPOR: içi boş haber filtresi, branş, Türk ilgisi, aynı olayı birleştirme
 // ══════════════════════════════════════
 // Yayın saati/kanal, kadro listesi, canlı yayın, galeri gibi "haber olmayan" başlıklar
+const GLOBAL_JUNK = /süper loto|sayısal loto|şans topu|on numara|milli piyango|çekiliş sonuçları|\/galeri[-\/]/;
 // Sağlık: liste/ipucu tarzı tık tuzaklarını ele ("5 belirti", "uzmanlar sıraladı", diyet, cilt...)
 const HEALTH_JUNK = /\d+ (belirti|alışkanlık|besin|yiyecek|öneri|ipucu|hata|yol|madde|işaret)|maaş|personel arıyor|iş ilanı|belirtisi|belirtileri|uzmanlar sıraladı|uzmanından|ne söylüyor\?|tarifi|diyet|zayıfla|kilo ver|\bcilt|güzellik|burç|ödem/;
 // Spor başlık filtresi: başlık Türkçe küçük harfe çevrilip denenir (İZLE -> izle).
@@ -1197,7 +1202,7 @@ function selectGeneralHighlights(items) {
 
 const FETCH_TIMEOUT_MS = 8000;      // takılan bir proxy tüm yüklemeyi bekletmesin
 const FEED_CONCURRENCY = 4;         // aynı anda en fazla 4 feed
-const CACHE_KEY = "bulten_cache_v6"; // sıralama veya kaynak mantığı değişince numarayı artır: eski önbellek atılır
+const CACHE_KEY = "bulten_cache_v7"; // sıralama veya kaynak mantığı değişince numarayı artır: eski önbellek atılır
 const CACHE_TTL_MS = 15 * 60 * 1000; // 15 dk içinde tekrar çekme
 const MAX_ITEMS_PER_TAB = 300;
 const MAX_PER_SOURCE = 20; // çok yazan kaynaklar diğerlerini (ör. tenis, F1) listeden itmesin
@@ -1369,7 +1374,7 @@ function saveCache() {
 }
 function loadCache() {
   try {
-    localStorage.removeItem("bulten_cache_v1"); localStorage.removeItem("bulten_cache_v2"); localStorage.removeItem("bulten_cache_v3"); localStorage.removeItem("bulten_cache_v4"); localStorage.removeItem("bulten_cache_v5"); // eski sürümlerin önbelleği
+    localStorage.removeItem("bulten_cache_v1"); localStorage.removeItem("bulten_cache_v2"); localStorage.removeItem("bulten_cache_v3"); localStorage.removeItem("bulten_cache_v4"); localStorage.removeItem("bulten_cache_v5"); localStorage.removeItem("bulten_cache_v6"); // eski sürümlerin önbelleği
     localStorage.removeItem("bulten_digest");
     const data = JSON.parse(localStorage.getItem(CACHE_KEY) || "{}");
     for (const c in data) {
@@ -1405,8 +1410,28 @@ async function fetchGeneral() {
   finishFetch("general", build());
 }
 
+// Yazarlarım: takip edilen yazarların son yazıları (news.json'daki "authors", GitHub Actions'ta derlenir)
+async function fetchAuthors() {
+  if (loading.authors) return;
+  loading.authors = true; feedErrors.authors = []; renderContent();
+  let list = [];
+  try {
+    const data = await loadStaticNews();
+    for (const [name, v] of Object.entries(data?.authors || {})) {
+      (v.items || []).forEach(it => list.push({
+        id: "yazar_" + normalize(name).slice(0, 20) + "_" + normalize(it.title).slice(0, 40),
+        title: it.title, link: it.link, pubDate: it.pubDate, summary: "",
+        source: it.outlet || name, author: name, _category: "authors",
+      }));
+    }
+  } catch (e) { feedErrors.authors.push("Yazar listesi"); }
+  list.sort((a, b) => new Date(b.pubDate) - new Date(a.pubDate));
+  finishFetch("authors", list);
+}
+
 async function fetchCategory(catId) {
   if (catId === "general") return fetchGeneral();
+  if (catId === "authors") return fetchAuthors();
   if (loading[catId]) return;
   loading[catId] = true; feedErrors[catId] = [];
   const progressive = !(articles[catId] && articles[catId].length);
@@ -1477,6 +1502,7 @@ document.getElementById("mainContent").addEventListener("click", e => {
     case "follow": toggleFollow(name); break;
     case "filter": setSourceFilter(src); break;
     case "more": showMore(); break;
+    case "author-filter": authorFilter = b.dataset.name; visibleCount.authors = PAGE_SIZE; renderContent(); break;
     case "branch": branchFilter = b.dataset.branch; visibleCount[activeTab] = PAGE_SIZE; renderContent(); break;
     case "refresh": fetchCategory(activeTab); break;
     case "reset": resetPrefs(); break;
@@ -1571,6 +1597,33 @@ function renderContent() {
         </article>`;
       });
     }
+    main.innerHTML = h; return;
+  }
+
+  if (activeTab === "authors") {
+    // Takip ettiklerin (Köşe Yazıları sekmesinden "Takip et"); kimseyi takip etmiyorsan hepsi
+    const pool = followedAuthors.size ? cur.filter(a => followedAuthors.has(a.author)) : cur;
+    const names = [...new Set(pool.map(a => a.author))];
+    if (authorFilter !== "all" && !names.includes(authorFilter)) authorFilter = "all";
+    h += `<div class="general-note">${followedAuthors.size ? "Takip ettiğin yazarların son yazıları, en yeniden eskiye." : "Kimseyi takip etmiyorsun: tüm yazarlar gösteriliyor."} Yazar eklemek/çıkarmak için Köşe Yazıları sekmesinde “Takip et”.</div>`;
+    if (isL && !pool.length) { h += `<div class="empty-state"><p class="empty-text">Yazılar yükleniyor…</p></div>`; main.innerHTML = h; return; }
+    h += '<div class="filter-bar">';
+    h += `<button class="filter-chip ${authorFilter === "all" ? "active" : ""}" data-action="author-filter" data-name="all">Tümü</button>`;
+    names.forEach(n => { h += `<button class="filter-chip ${authorFilter === n ? "active" : ""}" data-action="author-filter" data-name="${esc(n)}">${esc(n)} (${pool.filter(a => a.author === n).length})</button>`; });
+    h += '</div>';
+    const fil = pool.filter(a => authorFilter === "all" || a.author === authorFilter);
+    const shown = fil.slice(0, visibleCount.authors || PAGE_SIZE);
+    const missing = [...followedAuthors].filter(n => !names.includes(n));
+    h += `<div class="section-title"><span>${authorFilter === "all" ? "Son Yazılar" : esc(authorFilter)}</span><span class="unread-count">${fil.length} yazı</span></div>`;
+    shown.forEach((a, i) => {
+      h += `<article class="article-card" style="animation-delay:${Math.min(i * .04, .8)}s">
+        <div class="article-source">${esc(a.author + (a.source && a.source !== a.author ? " · " + a.source : ""))}</div>
+        ${linkTag(a)}<div class="article-title">${esc(a.title)}</div></a>
+        ${toolsHtml(a, "article-meta")}
+      </article>`;
+    });
+    if (fil.length > shown.length) h += `<button class="fetch-btn more-btn" data-action="more">Daha fazla göster (${fil.length - shown.length} kaldı)</button>`;
+    if (missing.length && authorFilter === "all") h += `<div class="general-note">Düzenli yazısı bulunamayanlar: ${esc(missing.join(", "))}</div>`;
     main.innerHTML = h; return;
   }
 
