@@ -989,14 +989,23 @@ document.getElementById("dateline").textContent = new Date().toLocaleDateString(
 // DEDUP & HELPERS
 // ══════════════════════════════════════
 function normalize(s) { return (s||"").toLowerCase().replace(/[^a-zçğıöşü0-9]/g,"").slice(0,60); }
+// Girdiyi değiştirmez: her çağrıda kopya üretir. (Eskiden _dupSources aynı nesneye
+// her ara güncellemede tekrar ekleniyor, "7 kaynakta" gibi şişmiş sayılar çıkıyordu.)
 function dedup(items) {
   const seen = new Map(), out = [];
   for (const it of items) {
     const k = normalize(it.title);
-    if (k.length < 10) { out.push(it); continue; }
-    if (seen.has(k)) { const o = seen.get(k); if (!o._dupSources) o._dupSources = [o.source]; o._dupSources.push(it.source); }
-    else { seen.set(k, it); out.push(it); }
+    if (k.length >= 10 && seen.has(k)) {
+      const o = seen.get(k);
+      if (!o._dupSources.includes(it.source)) o._dupSources.push(it.source);
+      continue;
+    }
+    const copy = { ...it, _dupSources: [it.source] };
+    if (k.length >= 10) seen.set(k, copy);
+    out.push(copy);
   }
+  // Tek kaynaklıysa alanı kaldır: arayüz "_dupSources varsa N kaynakta" diye gösteriyor
+  out.forEach(a => { if (a._dupSources.length < 2) delete a._dupSources; });
   return out;
 }
 // Feed içeriği güvenilmez veridir: DOMParser ile ayrıştırılan belge "inert"tir —
