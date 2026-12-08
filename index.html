@@ -803,14 +803,12 @@ const FEEDS = {
     { name: "MIT Tech Review", url: "https://www.technologyreview.com/feed/" , lang: "en" },
   ],
   health: [
-    { name: "Oksijen Sağlık",  static: "oksijen_saglik" },
-    { name: "NTV Sağlık",      url: "https://www.ntv.com.tr/saglik.rss" },
-    { name: "CNN Türk Sağlık", url: "https://www.cnnturk.com/feed/rss/saglik/news" },
+    // Bilgilendirici içerik (Oksijen) + dünya için önemli gelişmeler (DSÖ, salgınlar).
+    // Yabancı yerel sağlık haberleri (STAT, BBC Health vb.) bilerek yok.
+    { name: "Oksijen Sağlık",   static: "oksijen_saglik" },
+    { name: "Dünya Sağlığı",    static: "saglik_dunya" },
     { name: "TRT Haber Sağlık", url: "https://www.trthaber.com/saglik_articles.rss" },
     { name: "Habertürk Sağlık", url: "https://www.haberturk.com/rss/kategori/saglik.xml" },
-    { name: "STAT News",       url: "https://www.statnews.com/feed/" , lang: "en" },
-    { name: "BBC Health",      url: "https://feeds.bbci.co.uk/news/health/rss.xml" , lang: "en" },
-    { name: "ScienceDaily Sağlık", url: "https://www.sciencedaily.com/rss/health_medicine.xml" , lang: "en" },
   ],
   sports: [
     // Türkiye: genel spor + voleybol
@@ -1067,6 +1065,7 @@ const EXCLUDE_KEYWORDS = {
 function applyCategoryFilter(items, catId) {
   const excludeList = EXCLUDE_KEYWORDS[catId] || [];
   let out = items;
+  if (catId === "health") out = out.filter(a => !HEALTH_JUNK.test((a.title || "").toLocaleLowerCase("tr")));
   if (catId === "sports") out = out.filter(a => {
     // İki türlü küçült: Türkçe (İZLE -> izle) ve İngilizce (LIVE -> live; Türkçede "lıve" olur)
     const low = x => (x || "").toLocaleLowerCase("tr") + " \n " + (x || "").toLowerCase();
@@ -1081,6 +1080,8 @@ function applyCategoryFilter(items, catId) {
 // SPOR: içi boş haber filtresi, branş, Türk ilgisi, aynı olayı birleştirme
 // ══════════════════════════════════════
 // Yayın saati/kanal, kadro listesi, canlı yayın, galeri gibi "haber olmayan" başlıklar
+// Sağlık: liste/ipucu tarzı tık tuzaklarını ele ("5 belirti", "uzmanlar sıraladı", diyet, cilt...)
+const HEALTH_JUNK = /\d+ (belirti|alışkanlık|besin|yiyecek|öneri|ipucu|hata|yol|madde)|belirtisi|belirtileri|uzmanlar sıraladı|uzmanından|ne söylüyor\?|tarifi|diyet|zayıfla|kilo ver|\bcilt|güzellik|burç|ödem/;
 // Spor başlık filtresi: başlık Türkçe küçük harfe çevrilip denenir (İZLE -> izle).
 // Yayın/izleme linkleri, saat-kanal, kadro tahmini, bahis, loto, sıralama/liste içerikleri elenir.
 const SPORTS_JUNK = /\bizle(yin|me)?\b|\blinki?\b|tabii|exxen|şifresiz|canl[ıi] (izle|anlat[ıi]m|yay[ıi]n|skor|maç)|saat ka[çc]ta|hangi kanal|ne zaman,? saat|nereden izlen|maç[ıi]? ne zaman|maçlar[ıi] ne zaman|kimler oldu|günün maçlar[ıi]|bugünkü maçlar|kimin maç[ıi] var|hangi takımlarla|(ilk|muhtemel) ?11\b|\b11'?(ler|leri|i)\b|kamp kadrosu|puan durumu|fikstür|iddaa|\bloto\b|süper loto|şans topu|sayısal loto|on numara|milli piyango|foto ?galeri|\bgaleri\b|\bvideo\b|how to watch|live stream|\blive\b|^watch:|highlights|best goals|kick-?off time|predicted line-?ups?|line-?ups?\b|team news|\bodds\b|betting|bookmaker|quiz|promo code|bonus code|bonus bets|parlay|\bpicks\b|best bets|prediction|tahmin(ler)?i?\b|power rankings?|\branking\b|winners and losers|\bgrades\b|hater report|landing spots|mock draft|\bnfl\b|college football/i;
@@ -1196,7 +1197,7 @@ function selectGeneralHighlights(items) {
 
 const FETCH_TIMEOUT_MS = 8000;      // takılan bir proxy tüm yüklemeyi bekletmesin
 const FEED_CONCURRENCY = 4;         // aynı anda en fazla 4 feed
-const CACHE_KEY = "bulten_cache_v5"; // sıralama veya kaynak mantığı değişince numarayı artır: eski önbellek atılır
+const CACHE_KEY = "bulten_cache_v6"; // sıralama veya kaynak mantığı değişince numarayı artır: eski önbellek atılır
 const CACHE_TTL_MS = 15 * 60 * 1000; // 15 dk içinde tekrar çekme
 const MAX_ITEMS_PER_TAB = 300;
 const MAX_PER_SOURCE = 20; // çok yazan kaynaklar diğerlerini (ör. tenis, F1) listeden itmesin
@@ -1368,7 +1369,7 @@ function saveCache() {
 }
 function loadCache() {
   try {
-    localStorage.removeItem("bulten_cache_v1"); localStorage.removeItem("bulten_cache_v2"); localStorage.removeItem("bulten_cache_v3"); localStorage.removeItem("bulten_cache_v4"); // eski sürümlerin önbelleği
+    localStorage.removeItem("bulten_cache_v1"); localStorage.removeItem("bulten_cache_v2"); localStorage.removeItem("bulten_cache_v3"); localStorage.removeItem("bulten_cache_v4"); localStorage.removeItem("bulten_cache_v5"); // eski sürümlerin önbelleği
     localStorage.removeItem("bulten_digest");
     const data = JSON.parse(localStorage.getItem(CACHE_KEY) || "{}");
     for (const c in data) {
