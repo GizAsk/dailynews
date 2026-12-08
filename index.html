@@ -639,6 +639,25 @@ body {
   color: var(--faint);
 }
 
+.more-btn { margin-top: 22px; }
+.refresh-meta {
+  text-align: center;
+  margin: -16px 0 22px;
+  font-family: var(--sans);
+  font-size: 10px;
+  color: var(--faint);
+}
+.feed-errors {
+  margin-top: 18px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  font-family: var(--sans);
+  font-size: 10.5px;
+  color: var(--red);
+}
+.feed-errors span { display: block; margin-top: 4px; color: var(--faint); }
+button:focus-visible, a:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
 @keyframes fadeSlideIn {
   from { opacity: 0; transform: translateY(5px); }
   to { opacity: 1; transform: translateY(0); }
@@ -865,8 +884,9 @@ let loading = {};
 let followedAuthors = new Set(["Ece Temelkuran", "Gündüz Vasaf"]);
 let fetchedTabs = new Set();
 let sourceFilter = "all";
-let feedErrors = [];
+let feedErrors = {}; // catId -> yüklenemeyen feed adları
 let savedArticles = [];
+let articleVotes = {}; // id -> "like" | "dislike" (kalıcı)
 
 // PREFERENCE ENGINE
 let prefs = { likedSources: {}, dislikedSources: {}, likedKeywords: {}, dislikedKeywords: {}, likedAuthors: {}, dislikedAuthors: {} };
@@ -879,6 +899,8 @@ function loadPrefs() {
     if (savedFollows) followedAuthors = new Set(JSON.parse(savedFollows));
     const savedBookmarks = localStorage.getItem("bulten_saved");
     if (savedBookmarks) savedArticles = JSON.parse(savedBookmarks);
+    const savedVotes = localStorage.getItem("bulten_votes");
+    if (savedVotes) articleVotes = JSON.parse(savedVotes);
   } catch(e) {}
 }
 function savePrefs() {
@@ -886,6 +908,7 @@ function savePrefs() {
     localStorage.setItem("bulten_prefs", JSON.stringify(prefs));
     localStorage.setItem("bulten_follows", JSON.stringify([...followedAuthors]));
     localStorage.setItem("bulten_saved", JSON.stringify(savedArticles));
+    localStorage.setItem("bulten_votes", JSON.stringify(articleVotes));
   } catch(e) {}
 }
 loadPrefs();
@@ -959,7 +982,20 @@ function dedup(items) {
   }
   return out;
 }
-function strip(html) { const d = document.createElement("div"); d.innerHTML = html||""; return d.textContent.trim(); }
+// Feed içeriği güvenilmez veridir: DOMParser ile ayrıştırılan belge "inert"tir —
+// script çalışmaz, <img onerror> tetiklenmez. Sayfaya basılan her şey esc()'den geçer.
+function strip(html) {
+  if (!html) return "";
+  const doc = new DOMParser().parseFromString(String(html), "text/html");
+  return (doc.body.textContent || "").replace(/\s+/g, " ").trim();
+}
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+}
+function safeUrl(u) {
+  try { const x = new URL(String(u || "").trim()); return (x.protocol === "https:" || x.protocol === "http:") ? x.href : "#"; }
+  catch (e) { return "#"; }
+}
 const AVATAR_PALETTE = ["#356F94","#5F8EAF","#6F8B7A","#A9822D","#C45D57","#7B8790"];
 function hashColor(str) {
   let h = 0;
@@ -969,7 +1005,8 @@ function hashColor(str) {
 function timeAgo(ds) {
   if (!ds) return "";
   const m = Math.floor((Date.now() - new Date(ds).getTime()) / 60000);
-  if (m < 0) return "";
+  if (isNaN(m) || m < 0) return "";
+  if (m < 1) return "az önce";
   if (m < 60) return m + " dk önce";
   const h = Math.floor(m/60);
   if (h < 24) return h + " saat önce";
@@ -979,7 +1016,6 @@ function timeAgo(ds) {
 // ══════════════════════════════════════
 // ARTICLE VOTES STATE
 // ══════════════════════════════════════
-let articleVotes = {}; // id -> "like" | "dislike"
 
 // ══════════════════════════════════════
 const GENERAL_CATEGORIES = ["politics_tr","ai","tech","health","sports"];
@@ -1026,96 +1062,102 @@ function selectGeneralHighlights(items) {
   return selected.sort((a,b)=>(b._generalScore-a._generalScore)||(new Date(b.pubDate||0)-new Date(a.pubDate||0))).slice(0,GENERAL_MAX_ITEMS);
 }
 
-// FETCH — multi-proxy with fallback
+// FETCH — paralel, zaman aşımlı, çok proxy'li
 // ══════════════════════════════════════
 
-function delay(ms) { return new Promise(r => setTimeout(r, ms)); }
+const FETCH_TIMEOUT_MS = 8000;      // takılan bir proxy tüm yüklemeyi bekletmesin
+const FEED_CONCURRENCY = 4;         // aynı anda en fazla 4 feed
+const CACHE_KEY = "bulten_cache_v1";
+const CACHE_TTL_MS = 15 * 60 * 1000; // 15 dk içinde tekrar çekme
+const MAX_ITEMS_PER_TAB = 200;
+const PAGE_SIZE = 30;
+const DEFAULT_WINDOW_DAYS = 7;
+const CATEGORY_WINDOW_DAYS = { columns: 60 }; // köşe yazıları daha seyrek
 
-// Try rss2json first, then toptal feed2json, then allorigins raw parse
+let lastFetchedAt = {};
+let visibleCount = {};
+
+// İsteğin gövdesi okunana kadar zaman aşımı uygulanır
+async function fetchBody(url, asJson, timeoutMs = FETCH_TIMEOUT_MS) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetch(url, { signal: ctrl.signal });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return asJson ? await r.json() : await r.text();
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+async function mapLimit(items, limit, fn) {
+  let next = 0;
+  async function run() { while (next < items.length) { const i = next++; await fn(items[i], i); } }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
+}
+
 async function fetchViaRss2Json(url) {
-  const r = await fetch(RSS2JSON + encodeURIComponent(url));
-  if (!r.ok) throw new Error("rss2json " + r.status);
-  const d = await r.json();
+  const d = await fetchBody(RSS2JSON + encodeURIComponent(url), true);
   if (d.status !== "ok" || !d.items || d.items.length === 0) throw new Error("rss2json empty");
   return d.items.map(it => ({ title: it.title, description: it.description, link: it.link, author: it.author, pubDate: it.pubDate }));
 }
 
 function parseRssXml(xmlText) {
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(xmlText, "text/xml");
+  const doc = new DOMParser().parseFromString(xmlText, "text/xml");
   const items = doc.querySelectorAll("item");
   if (items.length === 0) {
-    // Try Atom format
-    const entries = doc.querySelectorAll("entry");
-    return [...entries].map(e => {
-      const desc = e.querySelector("summary,content")?.textContent || "";
-      return {
-        title: e.querySelector("title")?.textContent || "",
-        description: desc,
-        link: e.querySelector("link")?.getAttribute("href") || e.querySelector("link")?.textContent || "",
-        author: e.querySelector("author name")?.textContent || "",
-        pubDate: e.querySelector("published,updated")?.textContent || "",
-      };
-    });
+    return [...doc.querySelectorAll("entry")].map(e => ({
+      title: e.querySelector("title")?.textContent || "",
+      description: e.querySelector("summary,content")?.textContent || "",
+      link: e.querySelector("link")?.getAttribute("href") || e.querySelector("link")?.textContent || "",
+      author: e.querySelector("author name")?.textContent || "",
+      pubDate: e.querySelector("published,updated")?.textContent || "",
+    }));
   }
-  return [...items].map(it => {
-    const desc = it.querySelector("description,content\\:encoded")?.textContent || "";
-    return {
-      title: it.querySelector("title")?.textContent || "",
-      description: desc,
-      link: it.querySelector("link")?.textContent || "",
-      author: it.querySelector("author,dc\\:creator")?.textContent || "",
-      pubDate: it.querySelector("pubDate,dc\\:date")?.textContent || "",
-    };
-  });
+  return [...items].map(it => ({
+    title: it.querySelector("title")?.textContent || "",
+    description: it.querySelector("description,content\\:encoded")?.textContent || "",
+    link: it.querySelector("link")?.textContent || "",
+    author: it.querySelector("author,dc\\:creator")?.textContent || "",
+    pubDate: it.querySelector("pubDate,dc\\:date")?.textContent || "",
+  }));
 }
 
 async function fetchViaAllOrigins(url) {
-  const r = await fetch(ALLORIGINS + encodeURIComponent(url));
-  if (!r.ok) throw new Error("allorigins " + r.status);
-  const d = await r.json();
+  const d = await fetchBody(ALLORIGINS + encodeURIComponent(url), true, 15000); // allorigins yavaş ama çoğu zaman sonunda yanıt verir
   if (!d.contents) throw new Error("allorigins empty");
   const items = parseRssXml(d.contents);
   if (items.length === 0) throw new Error("allorigins no items");
   return items;
 }
 
-// Generic fallback for proxies that hand back the raw feed body (no JSON wrapper)
 async function fetchViaRawProxy(name, prefix, url) {
-  const r = await fetch(prefix + encodeURIComponent(url));
-  if (!r.ok) throw new Error(name + " " + r.status);
-  const text = await r.text();
-  const items = parseRssXml(text);
+  const items = parseRssXml(await fetchBody(prefix + encodeURIComponent(url), false));
   if (items.length === 0) throw new Error(name + " empty");
   return items;
 }
 
 async function fetchFeedRaw(url) {
-  // Our own Cloudflare Worker first — reliable for feeds Google doesn't block (i.e. everything
-  // except news.google.com searches, which Google blocks from datacenter IPs regardless of proxy).
-  try { return await fetchViaRawProxy("worker", WORKER, url); } catch(e) { console.warn("worker fail:", e.message); }
-  await delay(200);
-  // Fallback chain for whatever the worker can't reach (mainly Google News queries) —
-  // these are free third-party services with no uptime guarantee, so each one that
-  // hangs/CORS-blocks/errors just falls through to the next.
+  // Önce kendi Cloudflare Worker'ımız. Google News aramalarını Google veri merkezi IP'lerinden
+  // engellediği için onlar için üçüncü taraf yedeklere düşülür. Yedeklerden gelen içerik de
+  // diğerleri gibi strip()/esc() ile temizlendiği için sayfada kod çalıştıramaz.
+  // Google News'ü worker'dan denemek sadece zaman kaybı (8 sn bekleyip düşüyor), doğrudan yedeklere geç.
+  if (!url.includes("news.google.com")) {
+    try { return await fetchViaRawProxy("worker", WORKER, url); } catch(e) { console.warn("worker fail:", e.message); }
+  }
   try { return await fetchViaRss2Json(url); } catch(e) { console.warn("rss2json fail:", e.message); }
-  await delay(200);
   try { return await fetchViaAllOrigins(url); } catch(e) { console.warn("allorigins fail:", e.message); }
-  await delay(200);
   try { return await fetchViaRawProxy("codetabs", CODETABS, url); } catch(e) { console.warn("codetabs fail:", e.message); }
   return null;
 }
 
-async function fetchFeed(feed) {
+async function fetchFeed(feed, errs) {
   try {
     const isGNews = feed.url.includes("news.google.com");
     const rawItems = await fetchFeedRaw(feed.url);
-    if (!rawItems || rawItems.length === 0) {
-      feedErrors.push(feed.name);
-      return [];
-    }
-    return rawItems.map((it, i) => {
-      let title = strip(it.title || "");
+    if (!rawItems || rawItems.length === 0) { errs.push(feed.name); return []; }
+    return rawItems.map(it => {
+      let title = strip(it.title);
       let realSource = feed.name;
       if (isGNews && title.includes(" - ")) {
         const parts = title.split(" - ");
@@ -1125,269 +1167,359 @@ async function fetchFeed(feed) {
           title = parts.join(" - ").trim();
         }
       }
-      const desc = strip(it.description || "").replace(/<[^>]*>/g,"");
+      const desc = strip(it.description);
       return {
-        id: feed.name+"_"+i+"_"+normalize(title).slice(0,20),
-        title: title,
-        summary: desc.slice(0,220) + (desc.length > 220 ? "…" : ""),
-        link: it.link || "",
-        source: realSource,
-        author: it.author || "",
-        time: timeAgo(it.pubDate),
-        pubDate: it.pubDate || "",
-        isOksijen: !!feed.isOksijen,
+        // index içermeyen kararlı id: yenilemeden sonra da oy/kayıt eşleşir
+        id: feed.name + "_" + normalize(title).slice(0, 40),
+        title,
+        summary: desc.slice(0, 220) + (desc.length > 220 ? "…" : ""),
+        link: safeUrl(strip(it.link)),
+        source: strip(realSource),
+        author: strip(it.author).slice(0, 80),
+        pubDate: strip(it.pubDate),
       };
     }).filter(a => a.title.length > 5);
   } catch(e) {
     console.warn("Feed err:", feed.name, e);
-    feedErrors.push(feed.name);
+    errs.push(feed.name);
     return [];
   }
 }
 
-async function fetchGeneral() {
-  loading.general=true; sourceFilter="all"; feedErrors=[]; articles.general=[]; renderContent();
-  let pool=[];
-  for (const sourceCat of GENERAL_CATEGORIES) {
-    const feeds=(FEEDS[sourceCat]||[]).filter(f=>f.lang!=="en").slice(0,GENERAL_FEEDS_PER_CATEGORY);
-    for (let i=0;i<feeds.length;i++) {
-      if (pool.length>0) await delay(250);
-      const items=await fetchFeed(feeds[i]);
-      const tagged=applyCategoryFilter(items,sourceCat).map(a=>({...a,_category:sourceCat}));
-      pool.push(...tagged);
-      if (tagged.length>0) { const d=dedup([...pool].sort((a,b)=>new Date(b.pubDate||0)-new Date(a.pubDate||0))); articles.general=selectGeneralHighlights(d); renderContent(); }
-    }
+const byDateDesc = (a, b) => new Date(b.pubDate || 0) - new Date(a.pubDate || 0);
+
+function withinDays(a, days) {
+  const h = hoursAgo(a.pubDate);
+  return !isFinite(h) || (h >= -1 && h <= days * 24); // tarihsizleri atma
+}
+
+function finalizeCategory(items, catId) {
+  const days = CATEGORY_WINDOW_DAYS[catId] || DEFAULT_WINDOW_DAYS;
+  let all = applyCategoryFilter(dedup([...items].sort(byDateDesc)), catId).filter(a => withinDays(a, days));
+  if (getTotalVotes() > 2) {
+    all.forEach(a => { a._score = scoreArticle(a); });
+    all.sort((a, b) => {
+      const sa = a._score > 2 ? 2 : a._score < -2 ? 0 : 1, sb = b._score > 2 ? 2 : b._score < -2 ? 0 : 1;
+      return (sb - sa) || byDateDesc(a, b);
+    });
   }
-  const d=dedup([...pool].sort((a,b)=>new Date(b.pubDate||0)-new Date(a.pubDate||0)));
-  articles.general=selectGeneralHighlights(d); fetchedTabs.add("general"); loading.general=false; renderTabs(); renderContent();
+  return all.slice(0, MAX_ITEMS_PER_TAB);
+}
+
+// ── CACHE ──
+function saveCache() {
+  try {
+    const data = {};
+    for (const c of fetchedTabs) data[c] = { at: lastFetchedAt[c], items: (articles[c] || []).slice(0, MAX_ITEMS_PER_TAB) };
+    localStorage.setItem(CACHE_KEY, JSON.stringify(data));
+  } catch(e) { console.warn("cache save fail:", e); }
+}
+function loadCache() {
+  try {
+    const data = JSON.parse(localStorage.getItem(CACHE_KEY) || "{}");
+    for (const c in data) {
+      if (!Array.isArray(data[c]?.items) || !data[c].at) continue;
+      if (Date.now() - data[c].at > 24 * 3600 * 1000) continue; // bir günden eskiyi gösterme
+      articles[c] = data[c].items; lastFetchedAt[c] = data[c].at; fetchedTabs.add(c);
+    }
+  } catch(e) {}
+}
+function isStale(c) { return !lastFetchedAt[c] || Date.now() - lastFetchedAt[c] > CACHE_TTL_MS; }
+
+function finishFetch(catId, list) {
+  articles[catId] = list; fetchedTabs.add(catId); lastFetchedAt[catId] = Date.now();
+  loading[catId] = false; saveCache(); renderTabs(); renderContent();
+}
+
+async function fetchGeneral() {
+  if (loading.general) return;
+  loading.general = true; feedErrors.general = [];
+  const progressive = !(articles.general && articles.general.length); // önbellekteki sayfayı yarım listeyle ezme
+  if (progressive) articles.general = [];
+  renderContent();
+  const jobs = [];
+  for (const cat of GENERAL_CATEGORIES)
+    (FEEDS[cat] || []).filter(f => f.lang !== "en").slice(0, GENERAL_FEEDS_PER_CATEGORY).forEach(f => jobs.push({ feed: f, cat }));
+  const pool = [];
+  const build = () => selectGeneralHighlights(dedup([...pool].sort(byDateDesc)));
+  await mapLimit(jobs, FEED_CONCURRENCY, async ({ feed, cat }) => {
+    const tagged = applyCategoryFilter(await fetchFeed(feed, feedErrors.general), cat).map(a => ({ ...a, _category: cat }));
+    pool.push(...tagged);
+    if (progressive && tagged.length) { articles.general = build(); renderContent(); }
+  });
+  finishFetch("general", build());
 }
 
 async function fetchCategory(catId) {
-  if (catId==="general") return fetchGeneral();
-  loading[catId]=true; sourceFilter="all"; feedErrors=[]; renderContent();
-  const feeds=FEEDS[catId]||[]; let all=[];
-  for (let i=0;i<feeds.length;i++) {
-    if (i>0) await delay(300);
-    const items=await fetchFeed(feeds[i]); all.push(...items);
-    if (items.length>0) { articles[catId]=dedup([...all].sort((a,b)=>new Date(b.pubDate||0)-new Date(a.pubDate||0))); renderContent(); }
-  }
-  all.sort((a,b)=>new Date(b.pubDate||0)-new Date(a.pubDate||0));
-  all=applyCategoryFilter(dedup(all),catId);
-  if (getTotalVotes()>2) {
-    all.forEach(a=>{a._score=scoreArticle(a);});
-    all.sort((a,b)=>{ const sa=a._score>2?2:a._score<-2?0:1; const sb=b._score>2?2:b._score<-2?0:1; if(sa!==sb)return sb-sa; return new Date(b.pubDate||0)-new Date(a.pubDate||0); });
-  }
-  articles[catId]=all; fetchedTabs.add(catId); loading[catId]=false; renderTabs(); renderContent();
+  if (catId === "general") return fetchGeneral();
+  if (loading[catId]) return;
+  loading[catId] = true; feedErrors[catId] = [];
+  const progressive = !(articles[catId] && articles[catId].length);
+  renderContent();
+  const all = [];
+  await mapLimit(FEEDS[catId] || [], FEED_CONCURRENCY, async feed => {
+    const items = await fetchFeed(feed, feedErrors[catId]);
+    all.push(...items);
+    if (progressive && items.length) { articles[catId] = finalizeCategory(all, catId); renderContent(); }
+  });
+  finishFetch(catId, finalizeCategory(all, catId));
 }
 
 // ══════════════════════════════════════
 // ACTIONS
 // ══════════════════════════════════════
 function togglePersonalizationInfo() {
-  const panel=document.getElementById("personalizationInfo"); if(panel) panel.classList.toggle("open");
+  const panel = document.getElementById("personalizationInfo"); if (panel) panel.classList.toggle("open");
 }
-function toggleFollow(name) { followedAuthors.has(name)?followedAuthors.delete(name):followedAuthors.add(name); savePrefs(); renderContent(); }
-function setSourceFilter(s) { sourceFilter=s; renderContent(); }
+function findArticle(id) {
+  for (const catId in articles) { const f = (articles[catId] || []).find(a => a.id === id); if (f) return { article: f, catId }; }
+  return null;
+}
+function toggleFollow(name) { followedAuthors.has(name) ? followedAuthors.delete(name) : followedAuthors.add(name); savePrefs(); renderContent(); }
+function setSourceFilter(s) { sourceFilter = s; visibleCount[activeTab] = PAGE_SIZE; renderContent(); }
 function toggleSave(articleId) {
-  const idx=savedArticles.findIndex(a=>a.id===articleId);
-  if (idx>=0) savedArticles.splice(idx,1);
+  const idx = savedArticles.findIndex(a => a.id === articleId);
+  if (idx >= 0) savedArticles.splice(idx, 1);
   else {
-    for (const catId in articles) {
-      const found=(articles[catId]||[]).find(a=>a.id===articleId);
-      if (found) { savedArticles.unshift({...found,savedAt:new Date().toISOString(),fromCategory:found._category||catId}); break; }
-    }
+    const hit = findArticle(articleId);
+    if (hit) savedArticles.unshift({ ...hit.article, savedAt: new Date().toISOString(), fromCategory: hit.article._category || hit.catId });
   }
   savePrefs(); renderTabs(); renderContent();
 }
-function isSaved(articleId) { return savedArticles.some(a=>a.id===articleId); }
-function voteArticle(id,type) { for (const catId in articles) { const found=(articles[catId]||[]).find(a=>a.id===id); if(found){recordVote(found,type==="like");break;} } articleVotes[id]=type; renderContent(); }
-function voteAuthor(name,type) { recordAuthorVote(name,type==="like"); renderContent(); }
-function resetPrefs() { if(confirm("Tüm kişiselleştirme tercihleri sıfırlansın mı?")){ prefs={likedSources:{},dislikedSources:{},likedKeywords:{},dislikedKeywords:{},likedAuthors:{},dislikedAuthors:{}}; articleVotes={}; savePrefs(); renderContent(); } }
+function isSaved(articleId) { return savedArticles.some(a => a.id === articleId); }
+function voteArticle(id, type) {
+  const hit = findArticle(id);
+  articleVotes[id] = type;
+  if (hit) recordVote(hit.article, type === "like"); else savePrefs();
+  renderContent();
+}
+function voteAuthor(name, type) { recordAuthorVote(name, type === "like"); renderContent(); }
+function resetPrefs() {
+  if (confirm("Tüm kişiselleştirme tercihleri sıfırlansın mı?")) {
+    prefs = { likedSources:{}, dislikedSources:{}, likedKeywords:{}, dislikedKeywords:{}, likedAuthors:{}, dislikedAuthors:{} };
+    articleVotes = {}; savePrefs(); renderContent();
+  }
+}
+function showMore() { visibleCount[activeTab] = (visibleCount[activeTab] || PAGE_SIZE) + PAGE_SIZE; renderContent(); }
+
+function selectTab(id) {
+  activeTab = id; sourceFilter = "all"; visibleCount[id] = PAGE_SIZE;
+  renderTabs(); renderContent();
+  const cat = CATEGORIES.find(c => c.id === id);
+  if (cat && !cat.isSpecial && isStale(id)) fetchCategory(id);
+}
+
+// Tüm tıklamalar data-* öznitelikleriyle tek yerden yönetilir: haber verisi asla
+// inline onclick="…" içine yazılmaz (tırnak kaçışıyla kod enjeksiyonu riski kalkar).
+document.getElementById("mainContent").addEventListener("click", e => {
+  const b = e.target.closest("[data-action]"); if (!b) return;
+  const { action, id, name, src } = b.dataset;
+  switch (action) {
+    case "like": case "dislike": voteArticle(id, action); break;
+    case "save": toggleSave(id); break;
+    case "author-like": voteAuthor(name, "like"); break;
+    case "author-dislike": voteAuthor(name, "dislike"); break;
+    case "follow": toggleFollow(name); break;
+    case "filter": setSourceFilter(src); break;
+    case "more": showMore(); break;
+    case "refresh": fetchCategory(activeTab); break;
+    case "reset": resetPrefs(); break;
+  }
+});
 
 // ══════════════════════════════════════
 // RENDER TABS
 // ══════════════════════════════════════
 function renderTabs() {
-  const bar=document.getElementById("tabBar"); bar.innerHTML="";
-  CATEGORIES.forEach(cat=>{
-    const btn=document.createElement("button"), act=activeTab===cat.id;
-    btn.className="tab-btn"+(act?" active":""); btn.style.color=act?cat.color:""; btn.innerHTML=cat.label;
-    if(cat.id==="saved"&&savedArticles.length>0) btn.innerHTML+=` <span class="badge">${savedArticles.length}</span>`;
-    btn.onclick=()=>{activeTab=cat.id;sourceFilter="all";renderTabs();renderContent();}; bar.appendChild(btn);
+  const bar = document.getElementById("tabBar"); bar.innerHTML = "";
+  CATEGORIES.forEach(cat => {
+    const btn = document.createElement("button"), act = activeTab === cat.id;
+    btn.className = "tab-btn" + (act ? " active" : ""); btn.style.color = act ? cat.color : "";
+    btn.textContent = cat.label;
+    if (act) btn.setAttribute("aria-current", "page");
+    if (cat.id === "saved" && savedArticles.length > 0) btn.insertAdjacentHTML("beforeend", ` <span class="badge">${savedArticles.length}</span>`);
+    btn.onclick = () => selectTab(cat.id);
+    bar.appendChild(btn);
   });
 }
 
 // ══════════════════════════════════════
 // RENDER CONTENT
 // ══════════════════════════════════════
+function linkTag(a) { return `<a href="${esc(safeUrl(a.link))}" target="_blank" rel="noopener noreferrer">`; }
+
+function toolsHtml(a, cls = "story-tools", extra = "") {
+  const v = articleVotes[a.id], saved = isSaved(a.id), id = esc(a.id);
+  return `<div class="${cls}">
+    <span>${esc(timeAgo(a.pubDate))}</span>${extra}
+    <button class="text-action ${v === 'like' ? 'active' : ''}" data-action="like" data-id="${id}" title="Bunu daha çok göster">Beğen</button>
+    <button class="text-action ${v === 'dislike' ? 'active' : ''}" data-action="dislike" data-id="${id}" title="Bunu daha az göster">Az göster</button>
+    <button class="text-action ${saved ? 'active' : ''}" data-action="save" data-id="${id}">${saved ? 'Kaydedildi' : 'Kaydet'}</button>
+  </div>`;
+}
+
+function kickerText(a) {
+  const c = CATEGORIES.find(c => c.id === a._category);
+  return esc(`${c ? c.label + ' · ' : ''}${a.source}${a._dupSources ? ' · ' + a._dupSources.length + ' kaynakta' : ''}`);
+}
+
 function renderContent() {
-  const main=document.getElementById("mainContent"), cat=CATEGORIES.find(c=>c.id===activeTab), isL=loading[activeTab], hasF=fetchedTabs.has(activeTab), cur=articles[activeTab]||[], totalVotes=getTotalVotes();
-  let h="";
+  const main = document.getElementById("mainContent"), cat = CATEGORIES.find(c => c.id === activeTab),
+        isL = loading[activeTab], hasF = fetchedTabs.has(activeTab), cur = articles[activeTab] || [], totalVotes = getTotalVotes();
+  let h = "";
 
-  const tools = (a, compact=false) => {
-    const v=articleVotes[a.id];
-    return `<div class="${compact?'mini-tools':'story-tools'}">
-      <span>${a.time||''}</span>
-      <button class="text-action ${v==='like'?'active':''}" onclick="voteArticle('${a.id}','like')" title="Bunu daha çok göster">Beğen</button>
-      <button class="text-action ${v==='dislike'?'active':''}" onclick="voteArticle('${a.id}','dislike')" title="Bunu daha az göster">Az göster</button>
-      <button class="text-action ${isSaved(a.id)?'active':''}" onclick="toggleSave('${a.id}')">${isSaved(a.id)?'Kaydedildi':'Kaydet'}</button>
-    </div>`;
-  };
-
-  const catMeta = a => CATEGORIES.find(c=>c.id===a._category);
-  const kicker = a => {
-    const c=catMeta(a);
-    return `${c?c.label+' · ':''}${a.source}${a._dupSources?' · '+a._dupSources.length+' kaynakta':''}`;
-  };
-
-  if(activeTab==="saved") {
-    if(savedArticles.length===0) {
-      h+=`<div class="empty-state"><div class="empty-icon">⌑</div><p class="empty-text">Okuma listende henüz haber yok</p><p style="font-family:var(--sans);font-size:11px;color:#8D9AA1;margin-top:8px">Bir haberde “Kaydet”e bas. Aynı düğmeye tekrar bastığında listeden çıkar.</p></div>`;
+  if (activeTab === "saved") {
+    if (savedArticles.length === 0) {
+      h += `<div class="empty-state"><div class="empty-icon">⌑</div><p class="empty-text">Okuma listende henüz haber yok</p><p style="font-family:var(--sans);font-size:11px;color:#8D9AA1;margin-top:8px">Bir haberde “Kaydet”e bas. Aynı düğmeye tekrar bastığında listeden çıkar.</p></div>`;
     } else {
-      h+=`<div class="section-title"><span>Okuma Listem</span><span class="unread-count">${savedArticles.length} kayıtlı haber</span></div>`;
-      savedArticles.forEach((a,i)=>{
-        const savedTime=a.savedAt?timeAgo(a.savedAt):"", meta=CATEGORIES.find(c=>c.id===a.fromCategory), label=meta?.label||"";
-        h+=`<article class="article-card" style="animation-delay:${Math.min(i*.04,.6)}s">
-          <div class="article-source">${label?label+' · ':''}${a.source}${a.author?' · '+a.author:''}</div>
-          <a href="${a.link}" target="_blank" rel="noopener"><div class="article-title">${a.title}</div></a>
-          <div class="article-summary">${a.summary}</div>
-          <div class="article-meta"><span>${savedTime?'Kaydedildi '+savedTime:a.time||''}</span><button class="text-action active" onclick="toggleSave('${a.id}')">Listeden kaldır</button></div>
+      h += `<div class="section-title"><span>Okuma Listem</span><span class="unread-count">${savedArticles.length} kayıtlı haber</span></div>`;
+      savedArticles.forEach((a, i) => {
+        const savedTime = a.savedAt ? timeAgo(a.savedAt) : "", meta = CATEGORIES.find(c => c.id === a.fromCategory), label = meta?.label || "";
+        h += `<article class="article-card" style="animation-delay:${Math.min(i * .04, .6)}s">
+          <div class="article-source">${esc(`${label ? label + ' · ' : ''}${a.source}${a.author ? ' · ' + a.author : ''}`)}</div>
+          ${linkTag(a)}<div class="article-title">${esc(a.title)}</div></a>
+          <div class="article-summary">${esc(a.summary)}</div>
+          <div class="article-meta"><span>${esc(savedTime ? 'Kaydedildi ' + savedTime : timeAgo(a.pubDate))}</span><button class="text-action active" data-action="save" data-id="${esc(a.id)}">Listeden kaldır</button></div>
         </article>`;
       });
     }
-    main.innerHTML=h; return;
+    main.innerHTML = h; return;
   }
 
-  if(activeTab==="columns") {
-    h+='<div class="authors-panel"><div class="section-title"><span>Yazarlar & Düşünürler</span></div>';
-    const sorted=[...SUGGESTED_AUTHORS].sort((a,b)=>{const sa=(prefs.likedAuthors[a.name]||0)-(prefs.dislikedAuthors[a.name]||0),sb=(prefs.likedAuthors[b.name]||0)-(prefs.dislikedAuthors[b.name]||0);if(a.isFavorite&&!b.isFavorite)return-1;if(!a.isFavorite&&b.isFavorite)return 1;return sb-sa;});
-    sorted.forEach(a=>{
-      const f=followedAuthors.has(a.name),liked=(prefs.likedAuthors[a.name]||0)>0,disliked=(prefs.dislikedAuthors[a.name]||0)>0;
-      h+=`<div class="author-row"><div class="author-info"><div class="author-avatar">${a.name.charAt(0).toUpperCase()}</div><div><span class="author-name">${a.name}</span>${a.isFavorite?'<span class="fav-badge">Favori</span>':''}<div class="author-reason">${a.reason}</div></div></div><div class="author-actions"><button class="author-vote ${liked?'active':''}" onclick="voteAuthor('${a.name.replace(/'/g,"\'")}','like')">Beğen</button><button class="author-vote ${disliked?'active':''}" onclick="voteAuthor('${a.name.replace(/'/g,"\'")}','dislike')">Az göster</button><button class="follow-btn ${f?'following':''}" onclick="toggleFollow('${a.name.replace(/'/g,"\'")}')">${f?'Takipte':'Takip et'}</button></div></div>`;
+  if (activeTab === "columns") {
+    h += '<div class="authors-panel"><div class="section-title"><span>Yazarlar & Düşünürler</span></div>';
+    const net = n => (prefs.likedAuthors[n] || 0) - (prefs.dislikedAuthors[n] || 0);
+    const sorted = [...SUGGESTED_AUTHORS].sort((a, b) => (a.isFavorite === b.isFavorite ? 0 : a.isFavorite ? -1 : 1) || (net(b.name) - net(a.name)));
+    sorted.forEach(a => {
+      const f = followedAuthors.has(a.name), liked = (prefs.likedAuthors[a.name] || 0) > 0, disliked = (prefs.dislikedAuthors[a.name] || 0) > 0, n = esc(a.name);
+      h += `<div class="author-row"><div class="author-info"><div class="author-avatar">${esc(a.name.charAt(0).toUpperCase())}</div><div><span class="author-name">${n}</span>${a.isFavorite ? '<span class="fav-badge">Favori</span>' : ''}<div class="author-reason">${esc(a.reason)}</div></div></div><div class="author-actions"><button class="author-vote ${liked ? 'active' : ''}" data-action="author-like" data-name="${n}">Beğen</button><button class="author-vote ${disliked ? 'active' : ''}" data-action="author-dislike" data-name="${n}">Az göster</button><button class="follow-btn ${f ? 'following' : ''}" data-action="follow" data-name="${n}">${f ? 'Takipte' : 'Takip et'}</button></div></div>`;
     });
-    h+='</div>';
+    h += '</div>';
   }
 
-  if(activeTab==="general") {
-    h+=`<div class="sources-line">TR Siyaset · Yapay Zeka · Teknoloji · Sağlık · Spor</div>
+  if (activeTab === "general") {
+    h += `<div class="sources-line">TR Siyaset · Yapay Zeka · Teknoloji · Sağlık · Spor</div>
         <div class="general-note">Son 72 saatin en önemli haberleri — birden çok kaynakta çıkanlar öne alınır.</div>`;
   } else {
-    h+=`<div class="sources-line">${(FEEDS[activeTab]||[]).map(f=>f.name).join(" · ")}</div>`;
+    h += `<div class="sources-line">${esc((FEEDS[activeTab] || []).map(f => f.name).join(" · "))}</div>`;
   }
 
-  if(totalVotes>0) {
-    h+=`<div class="prefs-bar-wrap"><span class="prefs-bar"><strong>${totalVotes} tercih</strong> sıralamayı etkiliyor · <span class="reset-link" onclick="resetPrefs()">sıfırla</span></span></div>`;
+  if (totalVotes > 0) {
+    h += `<div class="prefs-bar-wrap"><span class="prefs-bar"><strong>${totalVotes} tercih</strong> sıralamayı etkiliyor · <span class="reset-link" role="button" tabindex="0" data-action="reset">sıfırla</span></span></div>`;
   }
 
-  if(!isL){
-    const label=activeTab==="general"?(hasF?"Genel akışı yenile":"Günün seçkisini getir"):(hasF?"Yenile":cat.label+" haberlerini getir");
-    h+=`<button class="fetch-btn" id="fetchBtn">${label}</button>`;
+  if (!isL) {
+    const label = activeTab === "general" ? (hasF ? "Genel akışı yenile" : "Günün seçkisini getir") : (hasF ? "Yenile" : cat.label + " haberlerini getir");
+    h += `<button class="fetch-btn" data-action="refresh">${esc(label)}</button>`;
+    if (hasF && lastFetchedAt[activeTab]) h += `<div class="refresh-meta">Son güncelleme: ${esc(timeAgo(new Date(lastFetchedAt[activeTab]).toISOString()))}</div>`;
   }
 
-  if(isL){
-    const label=activeTab==="general"?`Kategoriler taranıyor… (${cur.length} öne çıkan bulundu)`:`Kaynaklar yükleniyor… (${cur.length} haber bulundu)`;
-    h+=`<div class="loading-wrap"><div class="loading-dots"><span></span><span></span><span></span></div><div class="loading-text">${label}</div></div>`;
-    if(cur.length===0){
-      for(let x=0;x<3;x++) h+=`<div class="skeleton-card"><div class="skeleton-body"><div class="skeleton-line w40"></div><div class="skeleton-line w90"></div><div class="skeleton-line w60"></div></div></div>`;
+  if (isL) {
+    const label = cur.length && hasF ? "Yenileniyor…" : activeTab === "general" ? `Kategoriler taranıyor… (${cur.length} öne çıkan bulundu)` : `Kaynaklar yükleniyor… (${cur.length} haber bulundu)`;
+    h += `<div class="loading-wrap" role="status"><div class="loading-dots"><span></span><span></span><span></span></div><div class="loading-text">${label}</div></div>`;
+    if (cur.length === 0) {
+      for (let x = 0; x < 3; x++) h += `<div class="skeleton-card"><div class="skeleton-body"><div class="skeleton-line w40"></div><div class="skeleton-line w90"></div><div class="skeleton-line w60"></div></div></div>`;
     }
   }
 
-  if(cur.length>0){
-    if(activeTab==="general"){
-      const fil=cur;
-      h+=`<div class="section-title"><span>Bugünün Sayfası</span><span class="unread-count">${fil.length} seçili haber</span></div>`;
+  if (cur.length > 0) {
+    if (activeTab === "general") {
+      const fil = cur;
+      h += `<div class="section-title"><span>Bugünün Sayfası</span><span class="unread-count">${fil.length} seçili haber</span></div>`;
+      const lead = fil[0], side = fil.slice(1, 3), grid = fil.slice(3, 7), rest = fil.slice(7);
 
-      const lead=fil[0];
-      const side=fil.slice(1,3);
-      const grid=fil.slice(3,7);
-      const rest=fil.slice(7);
-
-      if(lead){
-        h+=`<section class="front-page">
+      if (lead) {
+        h += `<section class="front-page">
           <article class="lead-story">
-            <div class="kicker">${kicker(lead)}</div>
-            <h2 class="lead-title"><a href="${lead.link}" target="_blank" rel="noopener">${lead.title}</a></h2>
-            <div class="lead-summary">${lead.summary}</div>
-            ${tools(lead)}
+            <div class="kicker">${kickerText(lead)}</div>
+            <h2 class="lead-title">${linkTag(lead)}${esc(lead.title)}</a></h2>
+            <div class="lead-summary">${esc(lead.summary)}</div>
+            ${toolsHtml(lead)}
           </article>
           <div class="front-side">
-            ${side.map(a=>`<article class="mini-story">
-              <div class="kicker">${kicker(a)}</div>
-              <h3 class="mini-title"><a href="${a.link}" target="_blank" rel="noopener">${a.title}</a></h3>
-              <div class="mini-summary">${a.summary}</div>
-              ${tools(a,true)}
+            ${side.map(a => `<article class="mini-story">
+              <div class="kicker">${kickerText(a)}</div>
+              <h3 class="mini-title">${linkTag(a)}${esc(a.title)}</a></h3>
+              <div class="mini-summary">${esc(a.summary)}</div>
+              ${toolsHtml(a, "mini-tools")}
             </article>`).join("")}
           </div>
         </section>`;
       }
 
-      if(grid.length){
-        h+=`<div class="front-grid">`;
-        grid.forEach(a=>{
-          h+=`<article class="grid-story">
-            <div class="article-source">${kicker(a)}</div>
-            <a href="${a.link}" target="_blank" rel="noopener"><div class="article-title">${a.title}</div></a>
-            <div class="article-summary">${a.summary}</div>
-            ${tools(a,true)}
+      if (grid.length) {
+        h += `<div class="front-grid">`;
+        grid.forEach(a => {
+          h += `<article class="grid-story">
+            <div class="article-source">${kickerText(a)}</div>
+            ${linkTag(a)}<div class="article-title">${esc(a.title)}</div></a>
+            <div class="article-summary">${esc(a.summary)}</div>
+            ${toolsHtml(a, "mini-tools")}
           </article>`;
         });
-        h+=`</div>`;
+        h += `</div>`;
       }
 
-      if(rest.length){
-        h+=`<div class="section-title"><span>Akış</span><span class="unread-count">${rest.length} haber daha</span></div>`;
-        rest.forEach((a,i)=>{
-          h+=`<article class="article-card" style="animation-delay:${Math.min(i*.035,.6)}s">
-            <div class="article-source">${kicker(a)}</div>
-            <a href="${a.link}" target="_blank" rel="noopener"><div class="article-title">${a.title}</div></a>
-            <div class="article-summary">${a.summary}</div>
-            ${tools(a)}
+      if (rest.length) {
+        h += `<div class="section-title"><span>Akış</span><span class="unread-count">${rest.length} haber daha</span></div>`;
+        rest.forEach((a, i) => {
+          h += `<article class="article-card" style="animation-delay:${Math.min(i * .035, .6)}s">
+            <div class="article-source">${kickerText(a)}</div>
+            ${linkTag(a)}<div class="article-title">${esc(a.title)}</div></a>
+            <div class="article-summary">${esc(a.summary)}</div>
+            ${toolsHtml(a)}
           </article>`;
         });
       }
     } else {
-      const srcs=[...new Set(cur.map(a=>a.source))];
-      if(srcs.length>1){
-        h+='<div class="filter-bar">';
-        h+=`<button class="filter-chip ${sourceFilter==='all'?'active':''}" onclick="setSourceFilter('all')">Tümü</button>`;
-        srcs.forEach(s=>h+=`<button class="filter-chip ${sourceFilter===s?'active':''}" onclick="setSourceFilter('${s.replace(/'/g,"\'")}')">${s}</button>`);
-        h+='</div>';
+      const srcs = [...new Set(cur.map(a => a.source))];
+      if (srcs.length > 1) {
+        h += '<div class="filter-bar">';
+        h += `<button class="filter-chip ${sourceFilter === 'all' ? 'active' : ''}" data-action="filter" data-src="all">Tümü</button>`;
+        srcs.forEach(s => h += `<button class="filter-chip ${sourceFilter === s ? 'active' : ''}" data-action="filter" data-src="${esc(s)}">${esc(s)}</button>`);
+        h += '</div>';
       }
 
-      const fil=sourceFilter==="all"?cur:cur.filter(a=>a.source===sourceFilter);
-      h+=`<div class="section-title"><span>${cat.label}${sourceFilter!=='all'?' · '+sourceFilter:''}</span><span class="unread-count">${fil.length} haber</span></div>`;
+      const fil = sourceFilter === "all" ? cur : cur.filter(a => a.source === sourceFilter);
+      const shown = fil.slice(0, visibleCount[activeTab] || PAGE_SIZE);
+      h += `<div class="section-title"><span>${esc(cat.label + (sourceFilter !== 'all' ? ' · ' + sourceFilter : ''))}</span><span class="unread-count">${fil.length} haber</span></div>`;
 
-      fil.forEach((a,i)=>{
-        const sc=a._score||0,boosted=sc>2,demoted=sc<-2,v=articleVotes[a.id];
-        h+=`<article class="article-card ${boosted?'boosted':''} ${demoted?'demoted':''}" style="animation-delay:${Math.min(i*.04,.8)}s">
-          <div class="article-source">${a.source}${a.author?' · '+a.author:''}${a._dupSources?' · '+a._dupSources.length+' kaynakta':''}${boosted?' · <span class="boost-indicator">Sana yakın</span>':''}</div>
-          <a href="${a.link}" target="_blank" rel="noopener"><div class="article-title">${a.title}</div></a>
-          <div class="article-summary">${a.summary}</div>
-          <div class="article-meta"><span>${a.time||''}</span><button class="text-action ${v==='like'?'active':''}" onclick="voteArticle('${a.id}','like')">Beğen</button><button class="text-action ${v==='dislike'?'active':''}" onclick="voteArticle('${a.id}','dislike')">Az göster</button><button class="text-action ${isSaved(a.id)?'active':''}" onclick="toggleSave('${a.id}')">${isSaved(a.id)?'Kaydedildi':'Kaydet'}</button></div>
+      shown.forEach((a, i) => {
+        const sc = a._score || 0, boosted = sc > 2, demoted = sc < -2;
+        h += `<article class="article-card ${boosted ? 'boosted' : ''} ${demoted ? 'demoted' : ''}" style="animation-delay:${Math.min(i * .04, .8)}s">
+          <div class="article-source">${esc(`${a.source}${a.author ? ' · ' + a.author : ''}${a._dupSources ? ' · ' + a._dupSources.length + ' kaynakta' : ''}`)}${boosted ? ' · <span class="boost-indicator">Sana yakın</span>' : ''}</div>
+          ${linkTag(a)}<div class="article-title">${esc(a.title)}</div></a>
+          <div class="article-summary">${esc(a.summary)}</div>
+          ${toolsHtml(a, "article-meta")}
         </article>`;
       });
+
+      if (fil.length > shown.length) {
+        h += `<button class="fetch-btn more-btn" data-action="more">Daha fazla göster (${fil.length - shown.length} kaldı)</button>`;
+      }
     }
   }
 
-  if(!isL&&!hasF){
-    const txt=activeTab==="general"?"Bugünün genel seçkisini oluşturmak için butona tıkla":"Haberleri yüklemek için butona tıkla";
-    h+=`<div class="empty-state"><div class="empty-icon">${cat.icon}</div><p class="empty-text">${txt}</p></div>`;
+  if (!isL && !hasF) {
+    const txt = activeTab === "general" ? "Bugünün genel seçkisini oluşturmak için butona tıkla" : "Haberleri yüklemek için butona tıkla";
+    h += `<div class="empty-state"><div class="empty-icon">${cat.icon}</div><p class="empty-text">${txt}</p></div>`;
   }
 
-  if(!isL&&feedErrors.length>0&&hasF){
-    h+=`<div style="margin-top:18px;padding:12px 0;border-top:1px solid #D9E1E5;font-family:var(--sans);font-size:10.5px;color:#D45E55">Bazı kaynaklar yüklenemedi: ${feedErrors.join(", ")}<span style="display:block;margin-top:4px;color:#929CA2">Birkaç dakika sonra tekrar deneyebilirsin.</span></div>`;
+  const errs = feedErrors[activeTab] || [];
+  if (!isL && errs.length > 0 && hasF) {
+    h += `<div class="feed-errors">Bazı kaynaklar yüklenemedi: ${esc(errs.join(", "))}<span>Birkaç dakika sonra tekrar deneyebilirsin.</span></div>`;
   }
 
-  main.innerHTML=h;
-  const btn=document.getElementById("fetchBtn");
-  if(btn)btn.onclick=()=>fetchCategory(activeTab);
+  main.innerHTML = h;
 }
 
 // ══════════════════════════════════════
-// INIT
+// INIT — önbellekten anında göster, eskiyse arka planda yenile
 // ══════════════════════════════════════
+loadCache();
 renderTabs();
 renderContent();
+if (isStale("general")) fetchCategory("general");
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => navigator.serviceWorker.register("service-worker.js").catch(()=>{}));
