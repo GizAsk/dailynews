@@ -1,0 +1,24 @@
+name: feed-probe
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe feeds
+        run: |
+          UA="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0 Safari/537.36"
+          for u in \
+            "https://news.google.com/rss/search?q=site:gazeteoksijen.com&hl=tr&gl=TR&ceid=TR:tr" \
+            "https://news.google.com/rss/search?q=site:t24.com.tr&hl=tr&gl=TR&ceid=TR:tr" \
+            "https://t24.com.tr/rss" \
+            "https://t24.com.tr/rss/haber/politika" \
+            "https://t24.com.tr/rss/yazarlar" \
+            "https://t24.com.tr/robots.txt" \
+            "https://gazeteoksijen.com/export/sitemap" ; do
+            body=$(curl -sL -m 20 -A "$UA" -w '\n__CODE__%{http_code}' "$u")
+            code=$(echo "$body" | grep -o '__CODE__[0-9]*' | sed 's/__CODE__//')
+            n=$(echo "$body" | grep -o '<item[ >]\|<url>' | wc -l)
+            first=$(echo "$body" | grep -oE '<title>[^<]{5,}' | sed -n '2p' | cut -c8-90)
+            echo "$code items=$n | $first | $u"
+            if echo "$u" | grep -q robots; then echo "$body" | grep -i sitemap | head -5; fi
+          done
