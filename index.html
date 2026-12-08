@@ -1153,16 +1153,20 @@ function clusterStories(items) {
 // Spor önem puanı: "son 24 saatin en önemli haberleri" sıralaması için.
 // Uluslararası/büyük organizasyon + gerçek gelişme (sonuç, ödül, rekor, transfer) + Türkiye + çok kaynak öne;
 // maç öncesi demeç, dedikodu, "bomba/şok/iddia" tarzı başlıklar geriye.
-const SPORT_INTL = /şampiyonlar ligi|avrupa ligi|konferans ligi|champions league|europa league|euroleague|eurocup|avrupa kupas|\bnba\b|dünya şampiyonas|dünya kupas|world cup|kulüpler şampiyonas|club world|milli takım|a milli|olimpiyat|olympic|grand slam|davis cup|formula|\bf1\b|grand prix|euro 20\d\d|süper kupa/;
+const SPORT_INTL = /şampiyonlar ligi|avrupa ligi|konferans ligi|champions league|europa league|euroleague|\bnba\b|dünya şampiyonas|dünya kupas|world cup|kulüpler şampiyonas|club world|milli takım|a milli|olimpiyat|olympic|grand slam|davis cup|formula|\bf1\b|grand prix|euro 20\d\d|süper kupa/;
 const SPORT_EVENT = /galibiyet|mağlup|kazandı|yendi|devirdi|berabere|şampiyon|yarı final|final|rekor|ödül|seçildi|haftanın oyuncusu|\bmvp\b|imzaladı|resmen|sakatlı|kovuldu|görevden|ayrıldı|madalya|bronz|gümüş|\bbeat|\bwins?\b|\bwon\b|\bnamed\b|record|semi-?final|\bfired\b|\bsigns?\b|injur|\btest\b|fastest|\btitle\b|players? of the week/;
 const SPORT_FLUFF = /açıklama|sözleri|itiraf|çıkışı|bomba|şok|iddia|flaş|tepki|övgü|mesaj|hedefler|hazırlıkları|sürdürdü|hakem .*atandı|rumou?rs?|reportedly|\bcould\b|landing spots|ranking|\bhow\b|\bwhy\b|\bwhat\b|\?\s*$/;
+// Alt seviye / az izlenen organizasyonlar: geriye düşer. Kadın voleybolunun dünya/millî seviyesi
+// (Eczacıbaşı, VakıfBank, Filenin Sultanları) önemli; erkek voleybolu kulüp maçları, EuroCup, gençler, alt ligler değil.
+const SPORT_MINOR = /madeş|ziraat bankkart|halkbank|erkek voleybol|erkekler şampiyonlar ligi|efeler ligi|eurocup|bkt avrupa kupas|avrupa kupası'n|fiba europe cup|basketball champions league|\bbcl\b|\bu1[5-9]\b|\bu2[01]\b|gençlik ligi|youth league|\b[123]\. lig|tff [123]|amatör|kadınlar süper ligi|a2 ligi|\bdarts\b|racing|\bflat\b|cricket|rugby|\bgolf\b|snooker|ryder cup|race of champions|fa cup|carabao/;
+const isMinorSport = a => SPORT_MINOR.test(`${a.title} ${a.summary || ""}`.toLocaleLowerCase("tr") + " " + `${a.title}`.toLowerCase());
 function sportScore(a) {
   const t = `${a.title}`.toLocaleLowerCase("tr") + " " + `${a.title}`.toLowerCase();
   const all = t + " " + `${a.summary || ""}`.toLocaleLowerCase("tr");
   const cover = a._dupSources ? Math.min(a._dupSources.length - 1, 4) * 4 : 0;
   const h = hoursAgo(a.pubDate), fresh = h <= 6 ? 3 : h <= 12 ? 2 : h <= 24 ? 1 : 0;
   return cover + (a._tr ? 5 : 0) + (SPORT_INTL.test(all) ? 3 : 0) + (SPORT_EVENT.test(t) ? 3 : 0)
-    - (SPORT_FLUFF.test(t) ? 4 : 0) + fresh + ((a.summary || "").length > 80 ? 1 : 0);
+    - (SPORT_FLUFF.test(t) ? 4 : 0) - (SPORT_MINOR.test(all) ? 8 : 0) + fresh + ((a.summary || "").length > 80 ? 1 : 0);
 }
 // Siyaset sekmeleri: son 24 saatin önemli haberleri. Birden çok kaynakta çıkan + ağır siyasi gelişme öne,
 // "kimdir/nedir/nasıl" açıklayıcıları ve soru başlıkları geriye.
@@ -1249,7 +1253,7 @@ function selectGeneralHighlights(items) {
 
 const FETCH_TIMEOUT_MS = 8000;      // takılan bir proxy tüm yüklemeyi bekletmesin
 const FEED_CONCURRENCY = 4;         // aynı anda en fazla 4 feed
-const CACHE_KEY = "bulten_cache_v11"; // sıralama veya kaynak mantığı değişince numarayı artır: eski önbellek atılır
+const CACHE_KEY = "bulten_cache_v12"; // sıralama veya kaynak mantığı değişince numarayı artır: eski önbellek atılır
 const CACHE_TTL_MS = 15 * 60 * 1000; // 15 dk içinde tekrar çekme
 const MAX_ITEMS_PER_TAB = 300;
 const MAX_PER_SOURCE = 20; // çok yazan kaynaklar diğerlerini (ör. tenis, F1) listeden itmesin
@@ -1432,7 +1436,7 @@ function saveCache() {
 }
 function loadCache() {
   try {
-    localStorage.removeItem("bulten_cache_v1"); localStorage.removeItem("bulten_cache_v2"); localStorage.removeItem("bulten_cache_v3"); localStorage.removeItem("bulten_cache_v4"); localStorage.removeItem("bulten_cache_v5"); localStorage.removeItem("bulten_cache_v6"); localStorage.removeItem("bulten_cache_v7"); localStorage.removeItem("bulten_cache_v8"); localStorage.removeItem("bulten_cache_v9"); localStorage.removeItem("bulten_cache_v10"); // eski sürümlerin önbelleği
+    localStorage.removeItem("bulten_cache_v1"); localStorage.removeItem("bulten_cache_v2"); localStorage.removeItem("bulten_cache_v3"); localStorage.removeItem("bulten_cache_v4"); localStorage.removeItem("bulten_cache_v5"); localStorage.removeItem("bulten_cache_v6"); localStorage.removeItem("bulten_cache_v7"); localStorage.removeItem("bulten_cache_v8"); localStorage.removeItem("bulten_cache_v9"); localStorage.removeItem("bulten_cache_v10"); localStorage.removeItem("bulten_cache_v11"); // eski sürümlerin önbelleği
     localStorage.removeItem("bulten_digest");
     const data = JSON.parse(localStorage.getItem(CACHE_KEY) || "{}");
     for (const c in data) {
@@ -1628,7 +1632,9 @@ function sportsHtml(cur) {
   h += '</div>';
 
   // Sıralama: önem puanı + senin beğeni/az göster tercihlerin, branşlar karışık
-  const fil = rankSports(cur.filter(a => branchFilter === "all" || a._branch === branchFilter));
+  // "Tümü"de alt seviye organizasyonlar (erkek voleybolu kulüp maçları, EuroCup, gençler, alt ligler...) yok;
+  // branş seçilince görünür.
+  const fil = rankSports(cur.filter(a => branchFilter === "all" ? !isMinorSport(a) : a._branch === branchFilter));
   const shown = fil.slice(0, visibleCount[activeTab] || PAGE_SIZE);
   h += `<div class="section-title"><span>${branchFilter === "all" ? `Son ${windowH} Saatin Öne Çıkanları` : esc(label(branchFilter))}</span><span class="unread-count">${fil.length} haber · önem sırasına göre</span></div>`;
   shown.forEach((a, i) => { h += card(a, i); });
