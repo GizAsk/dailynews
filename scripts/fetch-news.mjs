@@ -23,6 +23,7 @@ const FEEDS = {
   reuters_world:   q("site:reuters.com world politics diplomacy", EN),
 };
 
+// Substack GitHub sunucularını 403 ile engelliyor: orada Google News yedeği devreye girer.
 // Yazarlarım sekmesi: her yazarın yazdığı yer. Google News'te yazar sayfası yolu
 // (site:gazeteoksijen.com/yazarlar/...) en isabetli sonucu veriyor; blogu olanlar doğrudan RSS.
 const g = (query, lang = TR, extra = {}) => ({ url: q(query, lang), google: true, ...extra });
@@ -39,11 +40,11 @@ const AUTHORS = {
   "Selçuk Şirin":     [g("site:gazeteoksijen.com/yazarlar/selcuk-sirin")],
   "Hasan Cemal":      [g("site:t24.com.tr/yazarlar/hasan-cemal")],
   "Nuray Mert":       [g('site:medyascope.tv intitle:"Nuray Mert yazdı"')],
-  "Paul Krugman":     [{ url: "https://paulkrugman.substack.com/feed", outlet: "Substack" }],
+  "Paul Krugman":     [{ url: "https://paulkrugman.substack.com/feed", outlet: "Substack" }, g("site:paulkrugman.substack.com", EN)],
   "Thomas Friedman":  [g('site:nytimes.com intitle:Opinion "Thomas L. Friedman"', EN)],
   "Fareed Zakaria":   [g('site:washingtonpost.com intitle:Opinion "Fareed Zakaria"', EN)],
   "Nassim Nicholas Taleb": [{ url: "https://medium.com/feed/@nntaleb", outlet: "Medium" }],
-  "Adam Grant":       [{ url: "https://adamgrant.substack.com/feed", outlet: "Granted (Substack)" }],
+  "Adam Grant":       [{ url: "https://adamgrant.substack.com/feed", outlet: "Granted (Substack)" }, g("site:adamgrant.substack.com", EN)],
   "Brené Brown":      [{ url: "https://brenebrown.com/feed/", outlet: "brenebrown.com" }],
 };
 const AUTHOR_ITEMS = 15;
