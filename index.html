@@ -640,21 +640,6 @@ body {
 }
 
 .more-btn { margin-top: 22px; }
-.digest {
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-top: 3px solid var(--red);
-  padding: 0 20px 6px;
-  margin-bottom: 28px;
-}
-.digest .section-title { margin-top: 0; border-top: 0; }
-.digest-item { padding: 15px 0; border-bottom: 1px solid var(--line); }
-.digest-item:last-child { border-bottom: 0; }
-.digest-title { font-size: 21px; line-height: 1.2; font-weight: 700; letter-spacing: -.3px; }
-.digest-summary { margin-top: 7px; font-size: 15px; line-height: 1.55; color: var(--muted); }
-.digest-sources { margin-top: 7px; font-family: var(--sans); font-size: 10px; color: var(--faint); }
-.digest-sources a { color: var(--blue); text-decoration: none; }
-.digest-sources a:hover { text-decoration: underline; }
 .refresh-meta {
   text-align: center;
   margin: -16px 0 22px;
@@ -918,7 +903,6 @@ let followedAuthors = new Set(["Ece Temelkuran", "Gündüz Vasaf"]);
 let fetchedTabs = new Set();
 let sourceFilter = "all";
 let branchFilter = "all";   // Spor sekmesi branş filtresi
-let sportsDigest = null;    // news.json içindeki yapay zekâ özeti
 let feedErrors = {}; // catId -> yüklenemeyen feed adları
 let savedArticles = [];
 let articleVotes = {}; // id -> "like" | "dislike" (kalıcı)
@@ -1083,7 +1067,12 @@ const EXCLUDE_KEYWORDS = {
 function applyCategoryFilter(items, catId) {
   const excludeList = EXCLUDE_KEYWORDS[catId] || [];
   let out = items;
-  if (catId === "sports") out = out.filter(a => !SPORTS_JUNK.test(a.title || ""));
+  if (catId === "sports") out = out.filter(a => {
+    // İki türlü küçült: Türkçe (İZLE -> izle) ve İngilizce (LIVE -> live; Türkçede "lıve" olur)
+    const low = x => (x || "").toLocaleLowerCase("tr") + " \n " + (x || "").toLowerCase();
+    if ((a.title || "").trim().split(/\s+/).length < 3) return false; // "Premier League" gibi bölüm adları
+    return !SPORTS_JUNK.test(low(a.title)) && !SPORTS_JUNK_SUMMARY.test(low(a.summary));
+  });
   if (!excludeList.length) return out;
   return out.filter(a => { const text=(a.title+" "+a.summary).toLowerCase(); return !excludeList.some(kw=>text.includes(kw)); });
 }
@@ -1092,7 +1081,11 @@ function applyCategoryFilter(items, catId) {
 // SPOR: içi boş haber filtresi, branş, Türk ilgisi, aynı olayı birleştirme
 // ══════════════════════════════════════
 // Yayın saati/kanal, kadro listesi, canlı yayın, galeri gibi "haber olmayan" başlıklar
-const SPORTS_JUNK = /saat ka[çc]ta|hangi kanalda|canl[ıi] (izle|anlat[ıi]m|yay[ıi]n|skor)|şifresiz|(ilk|muhtemel) ?11\b|\b11'?(ler|leri|i)\b|maç[ıi]? ne zaman|nereden izlen|puan durumu|fikstür|iddaa|foto ?galeri|\bgaleri\b|how to watch|live stream|live:|kick-?off time|predicted line-?ups?|line-?ups?\b|team news|\bodds\b|betting|quiz|promo code|bonus code|bonus bets|parlay|\bpicks\b|best bets|prediction|tahmin(ler)?i?\b/i;
+// Spor başlık filtresi: başlık Türkçe küçük harfe çevrilip denenir (İZLE -> izle).
+// Yayın/izleme linkleri, saat-kanal, kadro tahmini, bahis, loto, sıralama/liste içerikleri elenir.
+const SPORTS_JUNK = /\bizle(yin|me)?\b|\blinki?\b|tabii|exxen|şifresiz|canl[ıi] (izle|anlat[ıi]m|yay[ıi]n|skor|maç)|saat ka[çc]ta|hangi kanal|ne zaman,? saat|nereden izlen|maç[ıi]? ne zaman|maçlar[ıi] ne zaman|kimler oldu|günün maçlar[ıi]|bugünkü maçlar|kimin maç[ıi] var|hangi takımlarla|(ilk|muhtemel) ?11\b|\b11'?(ler|leri|i)\b|kamp kadrosu|puan durumu|fikstür|iddaa|\bloto\b|süper loto|şans topu|sayısal loto|on numara|milli piyango|foto ?galeri|\bgaleri\b|\bvideo\b|how to watch|live stream|\blive\b|^watch:|highlights|best goals|kick-?off time|predicted line-?ups?|line-?ups?\b|team news|\bodds\b|betting|bookmaker|quiz|promo code|bonus code|bonus bets|parlay|\bpicks\b|best bets|prediction|tahmin(ler)?i?\b|power rankings?|\branking\b|winners and losers|\bgrades\b|hater report|landing spots|mock draft|\bnfl\b|college football/i;
+// Özette de bu kalıplar geçiyorsa (ör. "Tabii'den canlı izlenebilecek... ne zaman, saat kaçta") ele.
+const SPORTS_JUNK_SUMMARY = /canl[ıi] izlen|ne zaman,? saat|hangi kanalda|11'leri belli|şifresiz/i;
 
 const SPORT_BRANCHES = [
   { id: "futbol",    label: "Futbol" },
@@ -1203,7 +1196,7 @@ function selectGeneralHighlights(items) {
 
 const FETCH_TIMEOUT_MS = 8000;      // takılan bir proxy tüm yüklemeyi bekletmesin
 const FEED_CONCURRENCY = 4;         // aynı anda en fazla 4 feed
-const CACHE_KEY = "bulten_cache_v4"; // sıralama veya kaynak mantığı değişince numarayı artır: eski önbellek atılır
+const CACHE_KEY = "bulten_cache_v5"; // sıralama veya kaynak mantığı değişince numarayı artır: eski önbellek atılır
 const CACHE_TTL_MS = 15 * 60 * 1000; // 15 dk içinde tekrar çekme
 const MAX_ITEMS_PER_TAB = 300;
 const MAX_PER_SOURCE = 20; // çok yazan kaynaklar diğerlerini (ör. tenis, F1) listeden itmesin
@@ -1375,8 +1368,8 @@ function saveCache() {
 }
 function loadCache() {
   try {
-    localStorage.removeItem("bulten_cache_v1"); localStorage.removeItem("bulten_cache_v2"); localStorage.removeItem("bulten_cache_v3"); // eski sürümlerin önbelleği
-    try { sportsDigest = JSON.parse(localStorage.getItem("bulten_digest") || "null"); } catch (e) {}
+    localStorage.removeItem("bulten_cache_v1"); localStorage.removeItem("bulten_cache_v2"); localStorage.removeItem("bulten_cache_v3"); localStorage.removeItem("bulten_cache_v4"); // eski sürümlerin önbelleği
+    localStorage.removeItem("bulten_digest");
     const data = JSON.parse(localStorage.getItem(CACHE_KEY) || "{}");
     for (const c in data) {
       if (!Array.isArray(data[c]?.items) || !data[c].at) continue;
@@ -1387,12 +1380,6 @@ function loadCache() {
 }
 function isStale(c) { return !lastFetchedAt[c] || Date.now() - lastFetchedAt[c] > CACHE_TTL_MS; }
 
-async function refreshSportsDigest() {
-  try {
-    const d = await loadStaticNews();
-    if (d?.sportsDigest) { sportsDigest = d.sportsDigest; localStorage.setItem("bulten_digest", JSON.stringify(sportsDigest)); }
-  } catch (e) { /* özet yoksa sessizce geç */ }
-}
 function finishFetch(catId, list) {
   articles[catId] = list; fetchedTabs.add(catId); lastFetchedAt[catId] = Date.now();
   loading[catId] = false; saveCache(); renderTabs(); renderContent();
@@ -1429,7 +1416,6 @@ async function fetchCategory(catId) {
     all.push(...items);
     if (progressive && items.length) { articles[catId] = finalizeCategory(all, catId); renderContent(); }
   });
-  if (catId === "sports") await refreshSportsDigest();
   finishFetch(catId, finalizeCategory(all, catId));
 }
 
@@ -1532,19 +1518,8 @@ function kickerText(a) {
   return esc(`${c ? c.label + ' · ' : ''}${a.source}${a._dupSources ? ' · ' + a._dupSources.length + ' kaynakta' : ''}`);
 }
 
-function digestHtml(d) {
-  if (!d || !Array.isArray(d.stories) || !d.stories.length) return "";
-  let h = `<section class="digest"><div class="section-title"><span>Günün Spor Özeti</span><span class="unread-count">${esc(timeAgo(d.generatedAt))} hazırlandı · yapay zekâ özeti</span></div>`;
-  d.stories.forEach((s, i) => {
-    const srcs = (s.sources || []).map(x => `<a href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener noreferrer">${esc(x.name)}</a>`).join(" · ");
-    h += `<div class="digest-item"><div class="digest-title">${i + 1}. ${esc(s.emoji || "")} ${esc(s.title)}</div>
-      <div class="digest-summary">${esc(s.summary)}</div>${srcs ? `<div class="digest-sources">${srcs}</div>` : ""}</div>`;
-  });
-  return h + `</section>`;
-}
-
 function sportsHtml(cur) {
-  let h = digestHtml(sportsDigest);
+  let h = "";
   const label = id => SPORT_BRANCHES.find(b => b.id === id)?.label || "";
   const kick = a => esc(`${label(a._branch)} · ${a.source}${a._dupSources ? " · " + a._dupSources.length + " kaynakta" : ""}`) + (a._tr ? ' · <span class="boost-indicator">Türkiye</span>' : "");
   const card = (a, i) => `<article class="article-card" style="animation-delay:${Math.min(i * .04, .8)}s">
@@ -1554,12 +1529,6 @@ function sportsHtml(cur) {
       ${toolsHtml(a, "article-meta")}
     </article>`;
 
-  // Branş başına en güçlü haber (çok kaynakta çıkan, Türkiye ile ilgili, taze)
-  const highlights = SPORT_BRANCHES.map(b => cur.filter(a => a._branch === b.id).sort((x, y) => sportScore(y) - sportScore(x))[0]).filter(Boolean);
-  if (branchFilter === "all" && highlights.length) {
-    h += `<div class="section-title"><span>Branşlardan Öne Çıkanlar</span><span class="unread-count">${highlights.length} branş</span></div>`;
-    highlights.forEach((a, i) => { h += card(a, i); });
-  }
 
   const counts = {}; cur.forEach(a => counts[a._branch] = (counts[a._branch] || 0) + 1);
   h += '<div class="filter-bar">';
@@ -1569,8 +1538,9 @@ function sportsHtml(cur) {
   });
   h += '</div>';
 
-  const hlIds = new Set(branchFilter === "all" ? highlights.map(a => a.id) : []);
-  const fil = cur.filter(a => (branchFilter === "all" || a._branch === branchFilter) && !hlIds.has(a.id));
+  // Sıralama: birden çok kaynakta çıkan, Türkiye ile ilgili, taze haberler ve senin beğeni/az göster tercihlerin
+  const fil = cur.filter(a => branchFilter === "all" || a._branch === branchFilter)
+    .map(a => ({ a, s: sportScore(a) + scoreArticle(a) })).sort((x, y) => y.s - x.s).map(x => x.a);
   const shown = fil.slice(0, visibleCount[activeTab] || PAGE_SIZE);
   h += `<div class="section-title"><span>${branchFilter === "all" ? "Tüm Spor Haberleri" : esc(label(branchFilter))}</span><span class="unread-count">${fil.length} haber</span></div>`;
   shown.forEach((a, i) => { h += card(a, i); });
@@ -1580,7 +1550,9 @@ function sportsHtml(cur) {
 
 function renderContent() {
   const main = document.getElementById("mainContent"), cat = CATEGORIES.find(c => c.id === activeTab),
-        isL = loading[activeTab], hasF = fetchedTabs.has(activeTab), cur = articles[activeTab] || [], totalVotes = getTotalVotes();
+        isL = loading[activeTab], hasF = fetchedTabs.has(activeTab),
+        // "Az göster" denen haber sistemi eğitir ve listeden hemen kalkar (kalıcı)
+        cur = (articles[activeTab] || []).filter(a => articleVotes[a.id] !== "dislike"), totalVotes = getTotalVotes();
   let h = "";
 
   if (activeTab === "saved") {
