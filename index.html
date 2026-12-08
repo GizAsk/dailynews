@@ -1104,7 +1104,7 @@ const SPORT_BRANCHES = [
 const BRANCH_RULES = [
   ["f1",        /formula ?1|\bf1\b|grand prix|\bgp\b|verstappen|hamilton|leclerc|norris|piastri|russell|motorsport\.com|pit stop/],
   ["tenis",     /tenis|tennis|\batp\b|\bwta\b|wimbledon|roland.garros|us open|australian open|djokovic|sinner|alcaraz|sabalenka|swiatek|zverev/],
-  ["voleybol",  /voleybol|volleyball|filenin|fivb|\bcev\b|vakıfbank|eczacıbaşı|zehra güneş|ebrar karakurt|melissa vargas/],
+  ["voleybol",  /voleybol|volleyball|sultanlar ligi|efeler ligi|\bace\b|filenin|fivb|\bcev\b|vakıfbank|eczacıbaşı|zehra güneş|ebrar karakurt|melissa vargas/],
   ["basketbol", /basketbol|basketball|\bnba\b|euroleague|eurocup|avrupa kupas|\bbsl\b|basket|eurohoops|şengün|alperen|anadolu efes|fenerbahçe beko|beşiktaş fibabanka|ribaunt|asist|smaç|\bpota|rockets|lakers|celtics|warriors|knicks|bucks|nuggets|thunder|spurs|grizzlies|hawks/],
   ["diger",     /olimpiyat|olympic|halter|atletizm|güreş|yüzme|boks|judo|tekvando|kayak|buz pateni|snooker|darts|golf|bisiklet|tour de france|motogp|okçuluk|eskrim|jimnastik/],
 ];
@@ -1113,7 +1113,7 @@ function sportBranch(a) {
   for (const [id, re] of BRANCH_RULES) if (re.test(text)) return id;
   return "futbol";
 }
-const TURKISH_SPORT = /türk|türkiye|milli takım|a milli|millî|galatasaray|fenerbahçe|beşiktaş|trabzonspor|başakşehir|samsunspor|göztepe|alperen|şengün|arda güler|kenan yıldız|çalhanoğlu|ferdi kadıoğlu|montella|eczacıbaşı|vakıfbank|anadolu efes|bahçeşehir|filenin sultanları|cedi osman|altay bayındır|ataman|zehra güneş|ebrar karakurt|toprak razgatlıoğlu/;
+const TURKISH_SPORT = /türk|türkiye|milli takım|a milli|millî|galatasaray|fenerbahçe|beşiktaş|trabzonspor|başakşehir|samsunspor|göztepe|alperen|şengün|arda güler|kenan yıldız|çalhanoğlu|ferdi kadıoğlu|montella|eczacıbaşı|vakıfbank|anadolu efes|bahçeşehir|filenin sultanları|cedi osman|altay bayındır|ataman|zehra güneş|ebrar karakurt|toprak razgatlıoğlu|sengun|turkey|turkish|fenerbahce|besiktas|eczacibasi|vakifbank|bahcesehir|efes|guler|yildiz|calhanoglu|kadioglu/;
 const isTurkishSport = a => TURKISH_SPORT.test(`${a.title} ${a.summary}`.toLocaleLowerCase("tr"));
 
 const SPORT_STOPS = new Set(["için","ile","bir","olan","daha","gibi","sonra","önce","karşı","maçı","maçında","maçta","haftasında","oldu","etti","dedi","açıkladı","the","and","for","with","after","from","into","over","says","said","will","what","this","that","have","has"]);
@@ -1150,9 +1150,35 @@ function clusterStories(items) {
     return out;
   });
 }
+// Spor önem puanı: "son 24 saatin en önemli haberleri" sıralaması için.
+// Uluslararası/büyük organizasyon + gerçek gelişme (sonuç, ödül, rekor, transfer) + Türkiye + çok kaynak öne;
+// maç öncesi demeç, dedikodu, "bomba/şok/iddia" tarzı başlıklar geriye.
+const SPORT_INTL = /şampiyonlar ligi|avrupa ligi|konferans ligi|champions league|europa league|euroleague|eurocup|avrupa kupas|\bnba\b|dünya şampiyonas|dünya kupas|world cup|kulüpler şampiyonas|club world|milli takım|a milli|olimpiyat|olympic|grand slam|davis cup|formula|\bf1\b|grand prix|euro 20\d\d|süper kupa/;
+const SPORT_EVENT = /galibiyet|mağlup|kazandı|yendi|devirdi|berabere|şampiyon|yarı final|final|rekor|ödül|seçildi|haftanın oyuncusu|\bmvp\b|imzaladı|resmen|sakatlı|kovuldu|görevden|ayrıldı|madalya|bronz|gümüş|\bbeat|\bwins?\b|\bwon\b|\bnamed\b|record|semi-?final|\bfired\b|\bsigns?\b|injur|\btest\b|fastest|\btitle\b|players? of the week/;
+const SPORT_FLUFF = /açıklama|sözleri|itiraf|çıkışı|bomba|şok|iddia|flaş|tepki|övgü|mesaj|hedefler|hazırlıkları|sürdürdü|hakem .*atandı|rumou?rs?|reportedly|\bcould\b|landing spots|ranking|\bhow\b|\bwhy\b|\bwhat\b|\?\s*$/;
 function sportScore(a) {
+  const t = `${a.title}`.toLocaleLowerCase("tr") + " " + `${a.title}`.toLowerCase();
+  const all = t + " " + `${a.summary || ""}`.toLocaleLowerCase("tr");
   const cover = a._dupSources ? Math.min(a._dupSources.length - 1, 4) * 4 : 0;
-  return cover + (a._tr ? 4 : 0) + freshnessPoints(a.pubDate) + ((a.summary || "").length > 80 ? 1 : 0);
+  const h = hoursAgo(a.pubDate), fresh = h <= 6 ? 3 : h <= 12 ? 2 : h <= 24 ? 1 : 0;
+  return cover + (a._tr ? 5 : 0) + (SPORT_INTL.test(all) ? 3 : 0) + (SPORT_EVENT.test(t) ? 3 : 0)
+    - (SPORT_FLUFF.test(t) ? 4 : 0) + fresh + ((a.summary || "").length > 80 ? 1 : 0);
+}
+// Branşları karıştırarak sırala: her seçilen haber aynı branştaki sonrakilerin puanını düşürür
+// (futbol tek başına ilk sıraları doldurmasın).
+function rankSports(items) {
+  // Aynı olayı farklı kelimelerle anlatan haber (kümelemeye takılmayan) zaten seçilmişse geriye düşer.
+  // Yalnızca nadir kelimeler sayılır (galibiyet, şampiyon gibi her haberde geçenler değil).
+  const df = {}; const raw = items.map(a => stems(a.title)); raw.forEach(st => st.forEach(w => df[w] = (df[w] || 0) + 1));
+  const pool = items.map((a, i) => ({ a, s: sportScore(a) + scoreArticle(a), st: new Set([...raw[i]].filter(w => df[w] <= 4)) })), out = [], picked = {}, seen = [];
+  const overlap = (st) => seen.some(o => { let n = 0; st.forEach(w => { if (o.has(w)) n++; }); return n >= 2; });
+  while (pool.length) {
+    let bi = 0, bv = -Infinity;
+    pool.forEach((x, i) => { const v = x.s - 2.5 * (picked[x.a._branch] || 0) - (overlap(x.st) ? 6 : 0); if (v > bv) { bv = v; bi = i; } });
+    const [x] = pool.splice(bi, 1); out.push(x.a); picked[x.a._branch] = (picked[x.a._branch] || 0) + 1;
+    if (out.length <= 40) seen.push(x.st);
+  }
+  return out;
 }
 const GENERAL_WINDOW_HOURS = 72;
 function hoursAgo(pubDate) {
@@ -1202,7 +1228,7 @@ function selectGeneralHighlights(items) {
 
 const FETCH_TIMEOUT_MS = 8000;      // takılan bir proxy tüm yüklemeyi bekletmesin
 const FEED_CONCURRENCY = 4;         // aynı anda en fazla 4 feed
-const CACHE_KEY = "bulten_cache_v7"; // sıralama veya kaynak mantığı değişince numarayı artır: eski önbellek atılır
+const CACHE_KEY = "bulten_cache_v9"; // sıralama veya kaynak mantığı değişince numarayı artır: eski önbellek atılır
 const CACHE_TTL_MS = 15 * 60 * 1000; // 15 dk içinde tekrar çekme
 const MAX_ITEMS_PER_TAB = 300;
 const MAX_PER_SOURCE = 20; // çok yazan kaynaklar diğerlerini (ör. tenis, F1) listeden itmesin
@@ -1374,7 +1400,7 @@ function saveCache() {
 }
 function loadCache() {
   try {
-    localStorage.removeItem("bulten_cache_v1"); localStorage.removeItem("bulten_cache_v2"); localStorage.removeItem("bulten_cache_v3"); localStorage.removeItem("bulten_cache_v4"); localStorage.removeItem("bulten_cache_v5"); localStorage.removeItem("bulten_cache_v6"); // eski sürümlerin önbelleği
+    localStorage.removeItem("bulten_cache_v1"); localStorage.removeItem("bulten_cache_v2"); localStorage.removeItem("bulten_cache_v3"); localStorage.removeItem("bulten_cache_v4"); localStorage.removeItem("bulten_cache_v5"); localStorage.removeItem("bulten_cache_v6"); localStorage.removeItem("bulten_cache_v7"); localStorage.removeItem("bulten_cache_v8"); // eski sürümlerin önbelleği
     localStorage.removeItem("bulten_digest");
     const data = JSON.parse(localStorage.getItem(CACHE_KEY) || "{}");
     for (const c in data) {
@@ -1557,6 +1583,10 @@ function sportsHtml(cur) {
     </article>`;
 
 
+  // Yalnızca son 24 saat (çok az haber varsa 48 saat)
+  let windowH = 24, recent = cur.filter(a => hoursAgo(a.pubDate) <= 24);
+  if (recent.length < 12) { windowH = 48; recent = cur.filter(a => hoursAgo(a.pubDate) <= 48); }
+  cur = recent;
   const counts = {}; cur.forEach(a => counts[a._branch] = (counts[a._branch] || 0) + 1);
   h += '<div class="filter-bar">';
   h += `<button class="filter-chip ${branchFilter === 'all' ? 'active' : ''}" data-action="branch" data-branch="all">Tümü</button>`;
@@ -1565,11 +1595,10 @@ function sportsHtml(cur) {
   });
   h += '</div>';
 
-  // Sıralama: birden çok kaynakta çıkan, Türkiye ile ilgili, taze haberler ve senin beğeni/az göster tercihlerin
-  const fil = cur.filter(a => branchFilter === "all" || a._branch === branchFilter)
-    .map(a => ({ a, s: sportScore(a) + scoreArticle(a) })).sort((x, y) => y.s - x.s).map(x => x.a);
+  // Sıralama: önem puanı + senin beğeni/az göster tercihlerin, branşlar karışık
+  const fil = rankSports(cur.filter(a => branchFilter === "all" || a._branch === branchFilter));
   const shown = fil.slice(0, visibleCount[activeTab] || PAGE_SIZE);
-  h += `<div class="section-title"><span>${branchFilter === "all" ? "Tüm Spor Haberleri" : esc(label(branchFilter))}</span><span class="unread-count">${fil.length} haber</span></div>`;
+  h += `<div class="section-title"><span>${branchFilter === "all" ? `Son ${windowH} Saatin Öne Çıkanları` : esc(label(branchFilter))}</span><span class="unread-count">${fil.length} haber · önem sırasına göre</span></div>`;
   shown.forEach((a, i) => { h += card(a, i); });
   if (fil.length > shown.length) h += `<button class="fetch-btn more-btn" data-action="more">Daha fazla göster (${fil.length - shown.length} kaldı)</button>`;
   return h;
