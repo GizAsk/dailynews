@@ -40,6 +40,8 @@ const AUTHORS = {
   "Selçuk Şirin":     [g("site:gazeteoksijen.com/yazarlar/selcuk-sirin")],
   "Hasan Cemal":      [g("site:t24.com.tr/yazarlar/hasan-cemal")],
   "Nuray Mert":       [g('site:medyascope.tv intitle:"Nuray Mert yazdı"')],
+  "Ahmet Şerif İzgören": [g('"Ahmet Şerif İzgören"')],
+  "Özge Üner":        [g('"Özge Üner"')],
   "Paul Krugman":     [{ url: "https://paulkrugman.substack.com/feed", outlet: "Substack" }, g("site:paulkrugman.substack.com", EN)],
   "Thomas Friedman":  [g('site:nytimes.com intitle:Opinion "Thomas L. Friedman"', EN)],
   "Fareed Zakaria":   [g('site:washingtonpost.com intitle:Opinion "Fareed Zakaria"', EN)],
